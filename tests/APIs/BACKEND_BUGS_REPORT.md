@@ -4,7 +4,7 @@
 |---|---|
 | **Entorno** | `https://qa2.datascend.net` — API v1.1.0 (OpenAPI 3.0.0) |
 | **Fecha** | 2026-11-23 |
-| **Detectado por** | Suites `tests/APIs/critical-endpoints.api.spec.ts` y `tests/APIs/security-rbac-latency.api.spec.ts` (Vitest + `fetch` nativo) y sondeo manual de la API |
+| **Detectado por** | Suites `tests/APIs/critical-endpoints.api.spec.ts`, `security-rbac-latency.api.spec.ts` y `tenant-isolation-contracts.api.spec.ts` (Vitest + `fetch` nativo + Zod) y sondeo manual de la API |
 | **Usuario de prueba** | Cuenta administradora de QA (`.env` → `DATASCEND_EMAIL`) |
 | **Estado en la suite** | Cada caso está marcado con `it.fails` y referencia su BUG-xx. Cuando se corrija el defecto, el caso empezará a fallar: es la señal para quitar el `.fails`. |
 
@@ -17,7 +17,9 @@
 | **3** | Error de serialización circular → 500 al crear un registro con tipo inválido | Media | 1 |
 | **4** | Códigos HTTP inconsistentes con la spec y con la semántica REST | Media / Baja | 5 |
 | **5** | Paginación sin tope de `limit` (OWASP API4, consumo de recursos sin límite) | Media | 2 |
-| | **Total** | | **17** |
+| **6** | Hash bcrypt de `password` expuesto en `GET /domains/{id}/users` (OWASP API3) | **Alta** (seguridad, CWE-200) | 1 |
+| **7** | Contrato de respuesta inconsistente (`recordsTotal` en `/notifications`) | Baja | 1 |
+| | **Total** | | **19** |
 
 Además hay dos hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente) y BUG-06 (500 en `/users/me` bajo concurrencia).
 
@@ -155,6 +157,26 @@ Detectado el 2026-11-30 por `security-rbac-latency.api.spec.ts`. Los listados ac
 | BUG-07b | `GET /api/v1/workflow` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/workflow?limit=100000&page=1"` | `400`/`422`, o página acotada | `200` con `pagination.limit: 100000` |
 
 No hay `500` ni SQL expuesto: un caso aparte, que pasa, lo verifica. **Recomendación:** validar `limit` en un rango (p. ej. `1..100`, o `1..1000` para exportaciones) en la capa de validación común de los listados, antes de llegar a Knex.
+
+## Grupo 6 — Hash de password expuesto en miembros de dominio (OWASP API3)
+
+Detectado el 2026-11-30 por `tenant-isolation-contracts.api.spec.ts`. El listado de miembros de un dominio serializa la entidad `user` completa, incluido el campo `password` con el hash bcrypt (`$2a$12$…`). Con el hash, un atacante puede montar un ataque de fuerza bruta offline contra las contraseñas. Además, el payload es un vector de exposición si el endpoint se cachea o se registra en logs.
+
+| ID | Endpoint | Reproducción | Esperado | Real |
+|---|---|---|---|---|
+| BUG-08 | `GET /api/v1/domains/{domainId}/users` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/domains/<domainId>/users?limit=50&page=1"` | Usuarios sin `password`, `hash` ni `salt` (como en `GET /users`) | `200` y cada usuario incluye `"password":"$2a$12$…"` |
+
+En QA2, un usuario no administrador recibe `403` en este endpoint, así que hoy la exposición se limita a cuentas con permiso de administración de dominios. **Recomendación:** usar en este handler el mismo DTO/serializador que `GET /users` (lista blanca de campos), y revisar otros endpoints que devuelvan la entidad `user` sin transformar.
+
+## Grupo 7 — Contrato de respuesta inconsistente
+
+Detectado el 2026-11-30 por los esquemas Zod de `tests/APIs/schemas/api.schemas.ts`.
+
+| ID | Endpoint | Reproducción | Esperado | Real |
+|---|---|---|---|---|
+| BUG-09 | `GET /api/v1/notifications` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/notifications?limit=10&page=1"` | `recordsTotal` de primer nivel = total de registros, como en `/users`, `/roles` y `/workflow` | `recordsTotal: 10` (tamaño de la página) frente a `pagination.recordsTotal: 713` |
+
+Un cliente que lea el `recordsTotal` de primer nivel, como ocurre en los demás listados, muestra contadores o paginación incorrectos. Además, `/notifications` es el único listado sin `recordsFiltered`.
 
 ---
 
