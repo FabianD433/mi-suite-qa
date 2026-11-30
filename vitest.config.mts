@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { CiResultsReporter } from './tests/support/ci-results-reporter';
 
 export default defineConfig({
   test: {
@@ -13,6 +14,12 @@ export default defineConfig({
     // (se abre directamente en el navegador, también al descargarlo como artifact de CI).
     // VITEST_HTML_DIR permite separar reportes por ejecución (CI: reports/api y reports/e2e).
     // Las capturas de tests E2E fallidos van a reports/screenshots/ (ver tests/support/datascend.ts).
-    reporters: ['default', ['html', { outputDir: process.env.VITEST_HTML_DIR || 'reports', singleFile: true }]],
+    // VITEST_JSON_FILE agrega el JSON de resultados del resumen ejecutivo de CI ($GITHUB_STEP_SUMMARY).
+    // Va aquí y no como `--reporter` por CLI: esos flags reemplazan esta lista y se perdería el HTML.
+    reporters: [
+      'default',
+      ['html', { outputDir: process.env.VITEST_HTML_DIR || 'reports', singleFile: true }],
+      ...(process.env.VITEST_JSON_FILE ? [new CiResultsReporter(process.env.VITEST_JSON_FILE)] : []),
+    ],
   },
 });

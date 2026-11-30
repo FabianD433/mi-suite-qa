@@ -89,18 +89,35 @@ jobs:
       - name: Typecheck (tsc)
         run: npm run typecheck
 
+      # Cada suite mide su duración real (reloj de pared) y la publica como output del paso, también
+      # cuando falla: `set +e` deja terminar Vitest y luego se sale con su código original.
+      # VITEST_JSON_FILE activa el JSON de resultados (tests/support/ci-results-reporter.ts) junto al HTML.
       - name: Tests de API (tests/APIs)
         id: api
         env:
           VITEST_HTML_DIR: reports/api
-        run: npx vitest run tests/APIs
+          VITEST_JSON_FILE: reports/api/results.json
+        run: |
+          start=$(date +%s)
+          set +e
+          npx vitest run tests/APIs
+          rc=$?
+          echo "duration=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+          exit $rc
 
       - name: Tests E2E (headless, en serie)
         id: e2e
         if: ${{ !cancelled() && steps.api.outcome != 'skipped' }}
         env:
           VITEST_HTML_DIR: reports/e2e
-        run: npx vitest run --no-file-parallelism --exclude "tests/APIs/**"
+          VITEST_JSON_FILE: reports/e2e/results.json
+        run: |
+          start=$(date +%s)
+          set +e
+          npx vitest run --no-file-parallelism --exclude "tests/APIs/**"
+          rc=$?
+          echo "duration=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+          exit $rc
 
       - name: Subir reports/
         if: ${{ always() }}
@@ -110,3 +127,82 @@ jobs:
           path: reports/
           if-no-files-found: warn
           retention-days: 14
+
+      # Resumen ejecutivo en la página de la corrida. Lee reports/{api,e2e}/results.json; si una suite
+      # no llegó a correr (typecheck roto, cancelación), lo indica en su fila en vez de fallar.
+      - name: Resumen ejecutivo ($GITHUB_STEP_SUMMARY)
+        if: ${{ always() }}
+        env:
+          API_OUTCOME: ${{ steps.api.outcome }}
+          API_DURATION: ${{ steps.api.outputs.duration }}
+          E2E_OUTCOME: ${{ steps.e2e.outcome }}
+          E2E_DURATION: ${{ steps.e2e.outputs.duration }}
+        run: |
+          node <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('fs');
+          const env = process.env;
+          const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+          const clean = (s) => String(s ?? '').replace(/[`|]/g, "'").replace(/\s+/g, ' ').trim();
+          const fmtDur = (v) => {
+            if (v === undefined || v === '' || Number.isNaN(Number(v))) return '—';
+            const n = Number(v);
+            return n + ' s (' + Math.floor(n / 60) + ' min ' + String(n % 60).padStart(2, '0') + ' s)';
+          };
+
+          const suites = [
+            { name: 'API', file: 'reports/api/results.json', outcome: env.API_OUTCOME, duration: env.API_DURATION },
+            { name: 'E2E', file: 'reports/e2e/results.json', outcome: env.E2E_OUTCOME, duration: env.E2E_DURATION },
+          ].map((s) => ({ ...s, results: read(s.file) }));
+
+          const total = { executed: 0, passed: 0, failed: 0, expectedFail: 0, skipped: 0, seconds: 0 };
+          const failures = [];
+          const rows = suites.map((s) => {
+            if (!s.results) {
+              return '| ' + s.name + ' | — | — | — | — | — | ' + fmtDur(s.duration) + ' | ⚠️ Sin resultados (paso: ' + (s.outcome || 'no ejecutado') + ') |';
+            }
+            const t = s.results.totals;
+            const executed = t.total - t.skipped;
+            for (const k of ['passed', 'failed', 'expectedFail', 'skipped']) total[k] += t[k];
+            total.executed += executed;
+            total.seconds += Number(s.duration) || 0;
+            for (const x of s.results.tests.filter((x) => x.outcome === 'failed')) failures.push({ suite: s.name, file: x.file, name: x.name, error: x.error });
+            for (const e of s.results.errors) failures.push({ suite: s.name, file: e.file, name: 'Error fuera de un test', error: e.message });
+            const ok = t.failed === 0 && s.results.errors.length === 0 && s.outcome === 'success';
+            return '| ' + s.name + ' | ' + executed + ' | ' + t.passed + ' | ' + t.failed + ' | ' + t.expectedFail + ' | ' + t.skipped + ' | ' + fmtDur(s.duration) + ' | ' + (ok ? '✅ OK' : '❌ Con fallos') + ' |';
+          });
+          const incomplete = suites.some((s) => !s.results || s.outcome !== 'success');
+          const status = failures.length > 0 ? '❌' : incomplete ? '⚠️' : '✅';
+          const headline = failures.length > 0 ? '❌ ' + failures.length + ' fallo(s) inesperado(s)' : incomplete ? '⚠️ Corrida incompleta (ver estado por suite)' : '✅ Sin fallos inesperados';
+          rows.push('| **Total** | **' + total.executed + '** | **' + total.passed + '** | **' + total.failed + '** | **' + total.expectedFail + '** | **' + total.skipped + '** | **' + fmtDur(total.seconds) + '** | ' + status + ' |');
+
+          const now = new Date();
+          const cr = now.toLocaleString('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'short', timeStyle: 'short' });
+          const repoUrl = env.GITHUB_SERVER_URL + '/' + env.GITHUB_REPOSITORY;
+          const sha = env.GITHUB_SHA || '';
+          let host = env.DATASCEND_BASE_URL || 'https://qa2.datascend.net';
+          try { host = new URL(host).host; } catch {}
+
+          const out = [
+            '## Resumen ejecutivo QA — ' + headline,
+            '',
+            '| Campo | Valor |',
+            '| --- | --- |',
+            '| Fecha / hora | ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' UTC (' + cr + ' Costa Rica) |',
+            '| Commit | [`' + sha.slice(0, 7) + '`](' + repoUrl + '/commit/' + sha + ') en `' + env.GITHUB_REF_NAME + '` |',
+            '| Disparador | ' + env.GITHUB_EVENT_NAME + ' · [corrida #' + env.GITHUB_RUN_NUMBER + '](' + repoUrl + '/actions/runs/' + env.GITHUB_RUN_ID + ') |',
+            '| Ambiente | `' + host + '` |',
+            '',
+            '| Suite | Ejecutados | Passed | Failed | Expected fail (`it.fails`) | Skipped | Duración real | Estado |',
+            '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |',
+            ...rows,
+            '',
+            '_Expected fail = defecto conocido que sigue presente (`it.fails`, ver `tests/APIs/BACKEND_BUGS_REPORT.md`). Si un defecto se corrige, su caso aparece como fallo inesperado: es la señal para quitar el `.fails`._',
+            '',
+            '### Fallos inesperados',
+            '',
+          ];
+          if (failures.length === 0) out.push('Ninguno.');
+          for (const f of failures.slice(0, 25)) out.push('- **' + f.suite + '** · `' + clean(f.file) + '` › ' + clean(f.name) + (f.error ? ' — `' + clean(f.error).slice(0, 200) + '`' : ''));
+          if (failures.length > 25) out.push('- … y ' + (failures.length - 25) + ' más (ver el reporte HTML en el artifact `qa-reports`).');
+          console.log(out.join('\n'));
+          EOF
