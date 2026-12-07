@@ -257,6 +257,12 @@ interface Role {
   isAdmin: boolean;
 }
 
+interface EntityPermission {
+  roleId: string;
+  actionItem: string;
+  active: boolean;
+}
+
 describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () => {
   let domainA: Domain;
   let domainB: Domain;
@@ -294,15 +300,24 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
     }
     console.info(`[tenant] Tenant A = "${domainA.name}" · Tenant B = "${domainB.name}"`);
 
-    // Rol no administrador con menos permisos activos (se excluye "Anonymous").
-    const roles = (await get<{ data: Role[] }>('/api/v1/roles/?limit=100&page=1')).json.data.filter((r) => !r.isAdmin && r.item !== 'Anonymous');
+    // Roles con permiso de lectura (`Get`) ACTIVO sobre la entidad de pruebas: sin él, el control positivo
+    // falla con `403 You don't have access to this entity` y el aislamiento no se puede medir.
+    const entityPerms = await get<{ data: EntityPermission[] }>(`/api/v1/entities/${RECORD_ENTITY_ID}/permissions?version=active`);
+    expect(entityPerms.status, `permisos de la entidad: ${bodyText(entityPerms).slice(0, 200)}`).toBe(200);
+    const readers = new Set(entityPerms.json.data.filter((p) => p.active && /^get$/i.test(p.actionItem)).map((p) => p.roleId));
+
+    // De ellos, el rol no administrador con menos permisos activos (se excluye "Anonymous").
+    const roles = (await get<{ data: Role[] }>('/api/v1/roles/?limit=100&page=1')).json.data.filter(
+      (r) => !r.isAdmin && r.item !== 'Anonymous' && readers.has(r.id),
+    );
+    expect(roles.length, `QA2 necesita un rol no admin con permiso "Get" activo sobre la entidad ${RECORD_ENTITY_ID}`).toBeGreaterThan(0);
     const ranked = await Promise.all(
       roles.map(async (r) => {
         const p = await get<{ data: { permission: boolean }[] }>(`/api/v1/permissions/${r.id}`);
         return { role: r, granted: p.status === 200 ? p.json.data.filter((x) => x.permission).length : Infinity };
       }),
     );
-    const lowRole = ranked.sort((a, b) => a.granted - b.granted)[0].role;
+    const lowRole = ranked.sort((a, b) => a.granted - b.granted || a.role.item.localeCompare(b.role.item))[0].role;
     console.info(`[tenant] rol de los usuarios temporales: "${lowRole.item}"`);
 
     // Un usuario por tenant, cada uno asignado EXCLUSIVAMENTE a su dominio.
@@ -322,6 +337,10 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
     recB = await createTempRecord(domainB.id, 'B');
 
     tokenA = await validLogin(userA.email, userA.password, '/api/v1/users/me');
+
+    // Precondición: el Tenant A lee su propio registro. Si no, cualquier 403/404 posterior sería un falso positivo.
+    const own = await get(recordPath(recA.id), { token: tokenA, domain: domainA.id });
+    expect(own.status, `precondición: el Tenant A ("${lowRole.item}") debe leer su propio registro: ${bodyText(own).slice(0, 200)}`).toBe(200);
   });
 
   it('control positivo: el Tenant A lee su propio registro', async () => {
