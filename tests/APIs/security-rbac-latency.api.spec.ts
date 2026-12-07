@@ -282,7 +282,7 @@ describe('OWASP API1/API5 · usuario de mínimo privilegio', () => {
   });
 
   describe('a) no puede administrar usuarios ni roles', () => {
-    it('POST /users → 401/403 y no crea el usuario', async () => {
+    it('@smoke POST /users → 401/403 y no crea el usuario', async () => {
       const ts = Date.now();
       const payload = { firstName: 'QA', lastName: `RBAC intruder ${ts}`, email: `qa-rbac-intruder-${ts}@yopmail.com`, password: `Qa!Rbac${ts % 100000}`, active: true };
       const res = await request('POST', '/api/v1/users/', { token: lowToken, body: payload });

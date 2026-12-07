@@ -205,12 +205,13 @@ afterAll(async () => {
 // ════════════════════════════════════════════════════════════════════════════════
 
 describe('Contratos · validación estricta con Zod', () => {
+  // `tag` agrega `@smoke` solo al listado de usuarios (pack rápido: npm run test:smoke).
   it.each([
-    ['/api/v1/users?limit=10', UsersListSchema],
-    ['/api/v1/roles?limit=10', RolesListSchema],
-    ['/api/v1/workflow?limit=10', WorkflowListSchema],
-    ['/api/v1/notifications?limit=10', NotificationsListSchema],
-  ] as const)('GET %s cumple su esquema', async (path, schema) => {
+    { tag: '@smoke', path: '/api/v1/users?limit=10', schema: UsersListSchema },
+    { tag: '', path: '/api/v1/roles?limit=10', schema: RolesListSchema },
+    { tag: '', path: '/api/v1/workflow?limit=10', schema: WorkflowListSchema },
+    { tag: '', path: '/api/v1/notifications?limit=10', schema: NotificationsListSchema },
+  ] as const)('GET $path cumple su esquema $tag', async ({ path, schema }) => {
     const res = await get(path);
     expect(res.status, bodyText(res).slice(0, 200)).toBe(200);
     expect(res.json.data.length, 'el listado no viene vacío (el contrato se valida sobre datos reales)').toBeGreaterThan(0);
@@ -388,7 +389,7 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
         ['header domain B', domainB.id],
       ] as const;
 
-    it('GET registro del Tenant B por ID → 403/404 con cualquier header domain', async () => {
+    it('@smoke GET registro del Tenant B por ID → 403/404 con cualquier header domain', async () => {
       for (const [label, domain] of headers()) {
         const res = await get(recordPath(recB.id), { token: tokenA, domain });
         expectControlledError(res, [403, 404]);

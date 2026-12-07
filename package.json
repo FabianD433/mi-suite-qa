@@ -9,6 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test:api": "vitest run tests/APIs",
     "test:e2e": "vitest run --no-file-parallelism --exclude \"tests/APIs/**\"",
+    "test:smoke": "vitest run -t \"@smoke\"",
+    "test:smoke:api": "vitest run tests/APIs/ -t \"@smoke\"",
+    "test:smoke:e2e": "vitest run --exclude \"tests/APIs/**\" -t \"@smoke\"",
     "report": "vite preview --outDir reports"
   },
   "keywords": [],

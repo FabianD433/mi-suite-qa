@@ -251,7 +251,7 @@ afterAll(async () => {
 // ════════════════════════════════════════════════════════════════════════════════
 
 describe('P0 · Autenticación (POST /users/login, /refresh, /logout)', () => {
-  it('login válido devuelve 200 con access/refresh token Bearer y cookie segura', async () => {
+  it('@smoke login válido devuelve 200 con access/refresh token Bearer y cookie segura', async () => {
     const res = await login();
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ error: false, tokenType: 'Bearer' });
@@ -351,7 +351,7 @@ describe('P0 · Autenticación (POST /users/login, /refresh, /logout)', () => {
 // ════════════════════════════════════════════════════════════════════════════════
 
 describe('P0 · Perfil y permisos', () => {
-  it('GET /users/me devuelve el usuario autenticado con sus permisos y sin datos sensibles', async () => {
+  it('@smoke GET /users/me devuelve el usuario autenticado con sus permisos y sin datos sensibles', async () => {
     const res = await get('/api/v1/users/me');
     expect(res.status).toBe(200);
     const u = res.json.data;

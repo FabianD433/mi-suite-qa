@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 describe('Login', () => {
-  it('inicia sesión con credenciales válidas y redirige al dashboard', async () => {
+  it('@smoke inicia sesión con credenciales válidas y redirige al dashboard', async () => {
     const { page } = await newIsolatedPage(b);
     await new LoginPage(page).login();
     expect(await page.url()).toContain('/dashboard');

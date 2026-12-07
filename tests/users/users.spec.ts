@@ -375,7 +375,7 @@ describe('Settings › Users', () => {
       list = new UsersListPage(page);
     });
 
-    it('menú de usuario → "Settings" redirige a /settings/users', async () => {
+    it('@smoke menú de usuario → "Settings" redirige a /settings/users', async () => {
       const shell = new AppShell(page);
       expect((await shell.userMenuItems()).map((i) => i.text)).toContain('Settings');
 
@@ -385,7 +385,7 @@ describe('Settings › Users', () => {
       expect(await page.url()).toBe(`${BASE_URL}${UsersListPage.PATH}`);
     });
 
-    it('muestra el título "Users", el botón "Add User" y el acceso a filtros', async () => {
+    it('@smoke muestra el título "Users", el botón "Add User" y el acceso a filtros', async () => {
       const head = await evalJson<{ add: string; filters: boolean; sidebarActive: boolean }>(
         page,
         `{ add: document.querySelector('${U.addUser}')?.innerText.trim(),
@@ -446,12 +446,12 @@ describe('Settings › Users', () => {
       list = await goToUsers(page);
     });
 
-    it('sin filtros se muestra la lista completa de usuarios', async () => {
+    it('@smoke sin filtros se muestra la lista completa de usuarios', async () => {
       const rows = await list.rows();
       expect(rows.map((r) => r.id)).toEqual(all.slice(0, PAGE_SIZE).map((u) => u.id));
     });
 
-    it('"Email" + "Equals to" con un email existente muestra solo ese usuario', async () => {
+    it('@smoke "Email" + "Equals to" con un email existente muestra solo ese usuario', async () => {
       const target = all.find((u) => u.email !== 'system@multiplied.com') ?? all[0];
       await applyFilter(page, { field: 'Email', operator: 'Equals to', name: 'email', value: target.email });
 
@@ -569,7 +569,7 @@ describe('Settings › Users', () => {
       };
       let form: UserFormPage;
 
-      it('"Add User" abre una vista única con solo First name, Last name, Email y Password', async () => {
+      it('@smoke "Add User" abre una vista única con solo First name, Last name, Email y Password', async () => {
         await list.goto();
         form = await list.clickAddUser();
 

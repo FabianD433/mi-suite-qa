@@ -259,7 +259,7 @@ describe('Settings › Profile Preferences', () => {
       await openProfile(page);
     });
 
-    it('todas las entradas muestran "IANA/Zona (UTC±HH:MM)"', async () => {
+    it('@smoke todas las entradas muestran "IANA/Zona (UTC±HH:MM)"', async () => {
       const all = await searchTimeZones(page, '');
       expect(all.length).toBeGreaterThan(300);
       expect(all.filter((l) => !LABEL_FORMAT.test(l))).toEqual([]);

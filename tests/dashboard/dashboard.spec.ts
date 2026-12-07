@@ -68,7 +68,7 @@ describe('Dashboard › Logout', () => {
       expect(tokenBeforeLogout).toBeTruthy();
     });
 
-    it('el menú de usuario (arriba a la derecha) muestra Profile, Settings, Change Password y Logout', async () => {
+    it('@smoke el menú de usuario (arriba a la derecha) muestra Profile, Settings, Change Password y Logout', async () => {
       const items = await shell.userMenuItems();
       expect(items.map((i) => i.text)).toEqual(['Profile', 'Settings', 'Change Password', 'Logout']);
       expect(items.every((i) => i.clickable)).toBe(true);

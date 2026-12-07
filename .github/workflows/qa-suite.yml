@@ -8,11 +8,24 @@ on:
   schedule:
     # 08:00 UTC = 02:00 en Costa Rica (UTC-6, sin horario de verano)
     - cron: '0 8 * * *'
+  # Ejecución manual con selector de ambiente y modo. push/schedule no tienen inputs:
+  # corren `full` contra `qa2` (ver los `|| 'qa2'` / `|| 'full'` de abajo).
   workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Ambiente objetivo (qa2 o qa3)'
+        type: choice
+        options: [qa2, qa3]
+        default: qa2
+      suite_mode:
+        description: 'Modo de ejecución (full = regresión completa, smoke = verificación rápida post-deploy)'
+        type: choice
+        options: [full, smoke]
+        default: full
 
-# Las suites comparten la cuenta de QA en qa2: nunca dos ejecuciones a la vez.
+# Las suites comparten la cuenta de QA de cada ambiente: nunca dos ejecuciones a la vez sobre el mismo.
 concurrency:
-  group: qa-suite-qa2
+  group: qa-suite-${{ github.event.inputs.environment || 'qa2' }}
   cancel-in-progress: false
 
 permissions:
@@ -25,7 +38,10 @@ jobs:
     env:
       CI: 'true'
       HEADLESS: 'true'
-      DATASCEND_BASE_URL: ${{ vars.DATASCEND_BASE_URL || 'https://qa2.datascend.net' }}
+      TARGET_ENV: ${{ github.event.inputs.environment || 'qa2' }}
+      SUITE_MODE: ${{ github.event.inputs.suite_mode || 'full' }}
+      # qa2 conserva la variable de repositorio DATASCEND_BASE_URL (si existe); qa3 usa su URL fija.
+      DATASCEND_BASE_URL: ${{ github.event.inputs.environment == 'qa3' && 'https://qa3.datascend.net' || vars.DATASCEND_BASE_URL || 'https://qa2.datascend.net' }}
       DATASCEND_EMAIL: ${{ secrets.DATASCEND_EMAIL }}
       DATASCEND_PASSWORD: ${{ secrets.DATASCEND_PASSWORD }}
       # Opcionales: si no existen llegan vacías y los casos que las necesitan se omiten (skipIf).
@@ -92,6 +108,7 @@ jobs:
       # Cada suite mide su duración real (reloj de pared) y la publica como output del paso, también
       # cuando falla: `set +e` deja terminar Vitest y luego se sale con su código original.
       # VITEST_JSON_FILE activa el JSON de resultados (tests/support/ci-results-reporter.ts) junto al HTML.
+      # SUITE_MODE=smoke agrega `-t "@smoke"`: solo corren los casos etiquetados (pack rápido post-deploy).
       - name: Tests de API (tests/APIs)
         id: api
         env:
@@ -99,8 +116,9 @@ jobs:
           VITEST_JSON_FILE: reports/api/results.json
         run: |
           start=$(date +%s)
+          filter=(); [ "$SUITE_MODE" = smoke ] && filter=(-t "@smoke")
           set +e
-          npx vitest run tests/APIs
+          npx vitest run tests/APIs "${filter[@]}"
           rc=$?
           echo "duration=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit $rc
@@ -113,8 +131,9 @@ jobs:
           VITEST_JSON_FILE: reports/e2e/results.json
         run: |
           start=$(date +%s)
+          filter=(); [ "$SUITE_MODE" = smoke ] && filter=(-t "@smoke")
           set +e
-          npx vitest run --no-file-parallelism --exclude "tests/APIs/**"
+          npx vitest run --no-file-parallelism --exclude "tests/APIs/**" "${filter[@]}"
           rc=$?
           echo "duration=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit $rc
@@ -181,18 +200,21 @@ jobs:
           const sha = env.GITHUB_SHA || '';
           let host = env.DATASCEND_BASE_URL || 'https://qa2.datascend.net';
           try { host = new URL(host).host; } catch {}
+          const envLabel = (env.TARGET_ENV || 'qa2').toUpperCase();
+          const modeLabel = (env.SUITE_MODE || 'full').toUpperCase();
 
           const out = [
-            '## Resumen ejecutivo QA — ' + headline,
+            '## Resumen ejecutivo QA · ' + envLabel + ' · ' + modeLabel + ' — ' + headline,
             '',
             '| Campo | Valor |',
             '| --- | --- |',
             '| Fecha / hora | ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' UTC (' + cr + ' Costa Rica) |',
             '| Commit | [`' + sha.slice(0, 7) + '`](' + repoUrl + '/commit/' + sha + ') en `' + env.GITHUB_REF_NAME + '` |',
             '| Disparador | ' + env.GITHUB_EVENT_NAME + ' · [corrida #' + env.GITHUB_RUN_NUMBER + '](' + repoUrl + '/actions/runs/' + env.GITHUB_RUN_ID + ') |',
-            '| Ambiente | `' + host + '` |',
+            '| Ambiente | **' + envLabel + '** (`' + host + '`) |',
+            '| Modo | **' + modeLabel + '**' + (modeLabel === 'SMOKE' ? ' (solo casos `@smoke`)' : ' (regresión completa)') + ' |',
             '',
-            '| Suite | Ejecutados | Passed | Failed | Expected fail (`it.fails`) | Skipped | Duración real | Estado |',
+            '| Suite (' + envLabel + ' · ' + modeLabel + ') | Ejecutados | Passed | Failed | Expected fail (`it.fails`) | Skipped | Duración real | Estado |',
             '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |',
             ...rows,
             '',

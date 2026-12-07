@@ -230,7 +230,7 @@ describe('Notifications', () => {
       await drawer.open();
     });
 
-    it('TC1187 – el drawer se abre con el título y los controles de acción', async () => {
+    it('@smoke TC1187 – el drawer se abre con el título y los controles de acción', async () => {
       const close = await page.evaluate<string | null>(`document.querySelector('${N.close}')?.getAttribute('aria-label')`);
       expect(await drawer.title()).toBe(T.title);
       expect(close).toBe('Close');
