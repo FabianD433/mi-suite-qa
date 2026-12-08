@@ -107,6 +107,8 @@ export const WorkflowSchema = z.strictObject({
   updatedAt: IsoDate,
   logRetentionLimit: NumericString,
   active: z.boolean(),
+  skipLogs: z.boolean(),
+  singleTransaction: z.boolean(),
   runAsUser: Id.nullable(),
   type: z.string().min(1),
   kind: z.string().min(1),
