@@ -26,6 +26,7 @@ import {
   evalJson,
   newIsolatedPage,
   startBrowser,
+  waitForStableLocation,
   waitUntil,
   type Browser,
   type Page,
@@ -223,22 +224,53 @@ async function waitForReq(page: Page, method: string, url: RegExp, timeout = 20_
 const resetTracking = (page: Page) =>
   page.evaluate(`window.__reqs = []; window.__toasts = []; document.querySelectorAll('${SHELL_SEL.toast}').forEach(t => t.remove())`);
 
-/** Aplica un filtro desde el drawer "Filters" (FilterDrawer) y espera la recarga de la tabla. */
+/**
+ * Deja una marca en el documento actual y devuelve una función que indica si el documento se recargó desde
+ * entonces (marca perdida o contexto destruido por la recarga).
+ */
+async function markDocument(page: Page): Promise<() => Promise<boolean>> {
+  const token = `${Date.now()}-${Math.random()}`;
+  await page.evaluate(`window.__usersDocMark = '${token}'`);
+  return () => page.evaluate<boolean>(`window.__usersDocMark !== '${token}'`).catch(() => true);
+}
+
+/**
+ * Aplica un filtro desde el drawer "Filters" (FilterDrawer) y espera la recarga de la tabla.
+ *
+ * qa2 recarga a veces el documento por su cuenta (observado con un contador de cargas: en páginas abiertas
+ * hace minutos, tras inactivar o reactivar usuarios). Si la recarga cae mientras se abre o se aplica el
+ * drawer, este se cierra y el paso acaba en timeout o en "Cannot find context with specified id". Si el
+ * documento se recargó (antes o justo después de aplicar), se espera a que la ruta se estabilice, se espera
+ * a la tabla y se reintenta (máx. 3 intentos). Sin recarga no añade esperas (no altera el pack @smoke).
+ */
 async function applyFilter(
   page: Page,
   f: { field: 'First Name' | 'Last Name' | 'Email' | 'Active'; operator?: string; name?: string; value: string },
 ): Promise<void> {
   const drawer = new FilterDrawer(page);
-  await drawer.addCondition({
-    field: f.field,
-    operator: f.operator,
-    value: f.value,
-    input: f.field === 'Active' ? { name: 'active', type: 'radio' } : { name: f.name },
-  });
-  await page.evaluate('window.__reqs = []');
-  await drawer.apply();
-  await waitForReq(page, 'GET', /\/api\/v1\/users\/\?/);
-  await page.wait(500);
+  for (let attempt = 1; ; attempt++) {
+    const reloaded = await markDocument(page);
+    try {
+      await drawer.addCondition({
+        field: f.field,
+        operator: f.operator,
+        value: f.value,
+        input: f.field === 'Active' ? { name: 'active', type: 'radio' } : { name: f.name },
+      });
+      await page.evaluate('window.__reqs = []');
+      await drawer.apply();
+      await waitForReq(page, 'GET', /\/api\/v1\/users\/\?/);
+      await page.wait(500);
+      // Una recarga justo después de aplicar también descarta el filtro.
+      if (!(await reloaded())) return;
+      if (attempt >= 3) throw new Error(`El documento se recargó tras aplicar el filtro ${f.field} en ${attempt} intentos`);
+    } catch (e) {
+      if (attempt >= 3 || !(await reloaded())) throw e;
+    }
+    console.warn(`[users] qa2 recargó el documento al aplicar el filtro ${f.field} (intento ${attempt}/3); se reintenta`);
+    await waitForStableLocation(page);
+    await new UsersListPage(page).waitForLoaded();
+  }
 }
 
 /** Lista de usuarios inactivos (filtro Active = No aplicado desde el drawer). */
@@ -553,6 +585,12 @@ describe('Settings › Users', () => {
       list = new UsersListPage(admin);
     });
 
+    /** Sustituye la página de admin por una recién abierta y con la sesión ya estable. */
+    async function freshAdmin(): Promise<void> {
+      admin = await adminPage();
+      list = new UsersListPage(admin);
+    }
+
     /** Los casos posteriores reutilizan el usuario de TC1523; si ese caso falló, lo crean aquí. */
     async function ensureUserA(): Promise<TempUser> {
       if (!userA) userA = await createUserViaUi(admin, 'a');
@@ -727,6 +765,8 @@ describe('Settings › Users', () => {
       let user: TempUser;
 
       beforeAll(async () => {
+        // Página limpia: la de los casos anteriores lleva minutos abierta y qa2 la recarga a veces por su cuenta.
+        await freshAdmin();
         user = await ensureUserA();
         // Precondición: el usuario tiene registros propios (rol + dominio asignados en TC1524).
         await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
@@ -838,6 +878,9 @@ describe('Settings › Users', () => {
     });
 
     describe('TC1452 – Borrado permanente de un usuario', () => {
+      // Página limpia (TC1525 cambia el idioma y reactiva usuarios desde la anterior).
+      beforeAll(() => freshAdmin());
+
       it('con reasignación: el usuario se elimina y sus registros pasan al usuario seleccionado', async () => {
         const user = await ensureUserA();
         if (!recordA) {
