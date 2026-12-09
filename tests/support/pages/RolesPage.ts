@@ -1,0 +1,505 @@
+/**
+ * Page Objects de Settings › Roles:
+ *  - RolesPage: listado `/settings/roles` (tabla, "Add Role", acceso desde la cabecera).
+ *  - RoleDetailPage: detalle `/settings/roles/{id}` con las pestañas Basic Information / Select Permissions /
+ *    Select Domains / Select Categories / Select Users.
+ *  - PermissionWorkspace: pestaña "Select Permissions" (búsqueda, filtro Type, acciones globales, secciones
+ *    colapsables con Assign All / Revoke All, matriz de toggles y pie con Save Changes / Cancel).
+ *
+ * Selectores verificados en qa2 con Vibium (2026-12-09). La matriz no tiene ids por fila: las filas se
+ * identifican por la etiqueta de su sección y el texto de su primera celda, y para hacer un clic real (Vibium,
+ * evento de usuario) se marca el elemento con un atributo temporal `data-qa-click`.
+ *
+ * Esperas de red: si la página registra sus peticiones en `window.__reqs` (`{ method, url, status }`, status 0
+ * mientras está pendiente; ver TRACK en roles.spec.ts), la carga del listado exige además que no quede ninguna
+ * petición de roles pendiente. Sin ese registro se omite ese criterio.
+ */
+import { evalJson, waitUntil, waitUntilClickable, type Page } from '../datascend';
+import { navigate } from '../session';
+import { AppShell } from './AppShell';
+
+const HEADER = '[data-testid="layout.main.header"]';
+const CONTENT = '[data-testid="layout.main.content"]';
+const WORKSPACE = '.permissions-v2';
+const SECTION = '.permission-matrix__section';
+const ROW = '.permission-matrix__row';
+
+export const ROLES_SEL = {
+  subheader: '[data-testid="layout.main.subheader"]',
+  subheaderTitle: '[data-testid="layout.main.subheader"] h1',
+  addRole: '[data-testid="layout.main.subheader.actions"] button.btn-primary',
+  content: CONTENT,
+  row: '.rdt_TableRow',
+  headerCol: '.rdt_TableCol',
+  /** Enlace del menú superior de la cabecera (Users, Domains, Roles…). */
+  headerLink: (path: string) => `${HEADER} .top-menu a[href="${path}"]`,
+  /** Botón "…" que agrupa el menú superior cuando no cabe (p. ej. en /dashboard, con el selector Domains). */
+  headerOverflow: `${HEADER} .top-menu-responsive button.dropdown-toggle`,
+  headerOverflowLink: (path: string) => `${HEADER} .top-menu-responsive .dropdown-menu.show a[href="${path}"]`,
+  rowOf: (id: string) => `[id="row-${id}"]`,
+  nameLink: (id: string) => `[id="row-${id}"] [id^="cell-1-"] a`,
+} as const;
+
+export const ROLE_DETAIL_SEL = {
+  tabs: `${CONTENT} [role=tab]`,
+  activeTab: `${CONTENT} [role=tab].active`,
+  tab: (key: RoleTab) => `${CONTENT} [role=tab][data-rr-ui-event-key="${key}"]`,
+  name: `${CONTENT} form #item`,
+  description: `${CONTENT} form #description`,
+} as const;
+
+export const PERMISSIONS_SEL = {
+  root: WORKSPACE,
+  /** El workspace marca `aria-busy="true"` mientras carga permisos, entidades y orígenes de datos. */
+  ready: `${WORKSPACE}[aria-busy="false"]`,
+  search: `${WORKSPACE} #permission-search`,
+  typeSelect: `${WORKSPACE} select.permission-toolbar__entity-type-select`,
+  globalAction: `${WORKSPACE} .permission-toolbar__actions button`,
+  caption: `${WORKSPACE} .permission-matrix__table caption`,
+  headCell: `${WORKSPACE} .permission-matrix__head-cell`,
+  section: `${WORKSPACE} ${SECTION}`,
+  sectionLabel: '.permission-matrix__section-label',
+  sectionToggle: '.permission-matrix__section-toggle',
+  sectionAction: '.permission-matrix__section-action',
+  row: `${WORKSPACE} ${ROW}`,
+  toggle: 'input.form-check-input[type="checkbox"]',
+  emptyState: `${WORKSPACE} .permissions-v2__empty-state`,
+  emptyTitle: `${WORKSPACE} .permissions-v2__empty-title`,
+  emptyDescription: `${WORKSPACE} .permissions-v2__empty-description`,
+  footer: `${WORKSPACE} .permission-footer`,
+  unsavedBadge: `${WORKSPACE} .permission-footer__unsaved-badge`,
+  unsavedText: `${WORKSPACE} .permission-footer__unsaved-text`,
+  footerButton: `${WORKSPACE} .permission-footer__actions button`,
+  save: `${WORKSPACE} .permission-footer__save-button`,
+  cancel: `${WORKSPACE} .permission-footer__actions button.btn-outline-secondary`,
+} as const;
+
+export type RoleTab = 'basic-info' | 'select-permissions' | 'select-domains' | 'select-categories' | 'select-users';
+export type EntityTypeFilter = '' | 'system' | 'internal' | 'external';
+export type GlobalAction = 'Grant System Access' | 'Remove All Permissions' | 'Full Data Access';
+export type SectionAction = 'Assign All' | 'Revoke All';
+
+/** Columnas de la matriz, en orden (la primera celda de cada fila es el nombre de la entidad). */
+export const PERMISSION_ACTIONS = ['Get', 'Update', 'Create', 'Delete', 'Get Own', 'Update Own', 'Delete Own'] as const;
+export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
+
+export interface RoleRow {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface PermissionRowState {
+  name: string;
+  /** Estado de cada toggle, en el orden de PERMISSION_ACTIONS. */
+  values: boolean[];
+}
+
+export interface PermissionSectionState {
+  label: string;
+  expanded: boolean;
+  /** Botones de la cabecera de la sección ("Assign All", "Revoke All"). */
+  actions: string[];
+  /** Filas renderizadas (una sección colapsada no renderiza filas). */
+  rows: PermissionRowState[];
+}
+
+export interface ToolbarState {
+  searchPlaceholder: string;
+  searchType: string;
+  typeLabel: string;
+  /** Opciones del filtro Type (sin la opción vacía "Type"). */
+  typeOptions: { value: string; label: string }[];
+  globalActions: string[];
+}
+
+export interface FooterState {
+  /** Texto del indicador de cambios sin guardar, o null si no se muestra. */
+  unsaved: string | null;
+  buttons: string[];
+  saveEnabled: boolean;
+  cancelEnabled: boolean;
+}
+
+export interface EmptyState {
+  title: string;
+  description: string;
+}
+
+/**
+ * Pulsa un enlace del menú superior de la cabecera (`path`, p. ej. '/settings/roles'). Si el menú no cabe,
+ * sus enlaces están ocultos y se agrupan en el desplegable "…": se abre y se pulsa ahí. No espera a la
+ * navegación (con cambios sin guardar puede abrirse el modal de salida).
+ */
+export async function clickHeaderNav(page: Page, path: string): Promise<void> {
+  const link = ROLES_SEL.headerLink(path);
+  await waitUntil(page, `document.querySelector('${link}')`, 20_000);
+  const visible = await page.evaluate<boolean>(`document.querySelector('${link}').getClientRects().length > 0`);
+  if (visible) {
+    await waitUntilClickable(page, link);
+    await page.find(link).click();
+    return;
+  }
+  await waitUntilClickable(page, ROLES_SEL.headerOverflow);
+  await page.find(ROLES_SEL.headerOverflow).click();
+  const item = ROLES_SEL.headerOverflowLink(path);
+  await waitUntil(page, `document.querySelector('${item}')`);
+  await waitUntilClickable(page, item);
+  await page.find(item).click();
+}
+
+/** Ninguna petición GET del listado de roles pendiente (si la página las registra). */
+const NO_PENDING_LIST = `!(window.__reqs ?? []).some(r => r.method === 'GET' && r.url.includes('/api/v1/roles/?') && r.status === 0)`;
+
+/**
+ * Marca con `data-qa-click` el elemento que devuelve `expression` (JS evaluado en la página) y le hace un
+ * clic real de Vibium tras centrarlo en el viewport. Falla con `description` si el elemento no existe.
+ */
+async function clickElement(page: Page, expression: string, description: string): Promise<void> {
+  const marked = await page.evaluate<boolean>(`(() => {
+    document.querySelectorAll('[data-qa-click]').forEach(e => e.removeAttribute('data-qa-click'));
+    const el = (${expression});
+    if (!el) return false;
+    el.setAttribute('data-qa-click', '1');
+    return true;
+  })()`);
+  if (!marked) throw new Error(`No se encontró ${description}`);
+  const sel = '[data-qa-click="1"]';
+  await waitUntilClickable(page, sel);
+  await page.find(sel).click({ timeout: 10_000 });
+  await page.evaluate(`document.querySelector('${sel}')?.removeAttribute('data-qa-click')`);
+}
+
+// ── Listado ──────────────────────────────────────────────────────────────────────
+
+export class RolesPage {
+  static readonly SEL = ROLES_SEL;
+  static readonly PATH = '/settings/roles';
+
+  constructor(private readonly page: Page) {}
+
+  /** Carga el listado por URL y espera a la tabla. */
+  async goto(): Promise<void> {
+    await navigate(this.page, RolesPage.PATH);
+    await this.waitForLoaded();
+  }
+
+  /**
+   * Llega al listado como el usuario: enlace "Roles" del menú superior de la cabecera (o del desplegable "…"
+   * si el menú no cabe, como en /dashboard).
+   */
+  async openFromHeader(): Promise<void> {
+    await new AppShell(this.page).waitForStableHeader();
+    await clickHeaderNav(this.page, RolesPage.PATH);
+    await waitUntil(this.page, `location.pathname === '${RolesPage.PATH}'`, 15_000);
+    await this.waitForLoaded();
+  }
+
+  /** Espera a que la tabla termine de cargar (filas renderizadas y sin listado pendiente). */
+  async waitForLoaded(): Promise<void> {
+    await waitUntil(this.page, `document.querySelector('${ROLES_SEL.row}')`, 20_000);
+    await waitUntil(this.page, NO_PENDING_LIST);
+    await this.page.wait(300);
+  }
+
+  async title(): Promise<string> {
+    return this.page.evaluate<string>(`document.querySelector('${ROLES_SEL.subheaderTitle}')?.innerText.trim() ?? ''`);
+  }
+
+  async addRoleText(): Promise<string> {
+    return this.page.evaluate<string>(`document.querySelector('${ROLES_SEL.addRole}')?.innerText.trim() ?? ''`);
+  }
+
+  /** ¿El enlace "Roles" de la cabecera está marcado como activo? */
+  async isHeaderLinkActive(): Promise<boolean> {
+    return this.page.evaluate<boolean>(`!!document.querySelector('${ROLES_SEL.headerLink(RolesPage.PATH)}.active')`);
+  }
+
+  /** Títulos de las columnas (sin los indicadores de orden ▲▼). */
+  async columnHeaders(): Promise<string[]> {
+    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${ROLES_SEL.headerCol}')].map(c => c.innerText.replace(/[▲▼]/g, '').trim())`);
+  }
+
+  async rows(): Promise<RoleRow[]> {
+    return evalJson<RoleRow[]>(
+      this.page,
+      `[...document.querySelectorAll('${ROLES_SEL.row}')].map(r => ({
+        id: r.id.replace(/^row-/, ''),
+        name: r.querySelector('[id^="cell-1-"]')?.innerText.trim() ?? '',
+        description: r.querySelector('[id^="cell-2-"]')?.innerText.trim() ?? '',
+      }))`,
+    );
+  }
+
+  /** Abre el detalle del rol haciendo clic en su nombre (navegación SPA, como el usuario). */
+  async openRole(roleId: string): Promise<RoleDetailPage> {
+    const link = ROLES_SEL.nameLink(roleId);
+    await waitUntil(this.page, `document.querySelector('${link}')`, 20_000);
+    await waitUntilClickable(this.page, link);
+    await this.page.find(link).click();
+    const detail = new RoleDetailPage(this.page, roleId);
+    await detail.waitForLoaded();
+    return detail;
+  }
+}
+
+// ── Detalle del rol ──────────────────────────────────────────────────────────────
+
+export class RoleDetailPage {
+  static readonly SEL = ROLE_DETAIL_SEL;
+
+  constructor(
+    private readonly page: Page,
+    readonly roleId: string,
+  ) {}
+
+  /** Espera a la vista de detalle con el nombre del rol ya cargado. */
+  async waitForLoaded(): Promise<void> {
+    await waitUntil(
+      this.page,
+      `location.pathname === '${RolesPage.PATH}/${this.roleId}' && document.querySelector('${ROLE_DETAIL_SEL.name}')?.value`,
+      20_000,
+    );
+  }
+
+  async tabNames(): Promise<string[]> {
+    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${ROLE_DETAIL_SEL.tabs}')].map(t => t.innerText.trim())`);
+  }
+
+  async activeTab(): Promise<string> {
+    return this.page.evaluate<string>(`document.querySelector('${ROLE_DETAIL_SEL.activeTab}')?.innerText.trim() ?? ''`);
+  }
+
+  async waitForActiveTab(name: string, timeout?: number): Promise<void> {
+    await waitUntil(this.page, `document.querySelector('${ROLE_DETAIL_SEL.activeTab}')?.innerText.trim() === ${JSON.stringify(name)}`, timeout);
+  }
+
+  /** Nombre y descripción del formulario de Basic Information. */
+  async basicInfo(): Promise<{ name: string; description: string }> {
+    return evalJson(
+      this.page,
+      `{ name: document.querySelector('${ROLE_DETAIL_SEL.name}')?.value ?? '',
+         description: document.querySelector('${ROLE_DETAIL_SEL.description}')?.value ?? '' }`,
+    );
+  }
+
+  /** Pulsa una pestaña sin esperar el resultado (con cambios sin guardar puede abrir el modal de salida). */
+  async clickTab(key: RoleTab): Promise<void> {
+    const sel = ROLE_DETAIL_SEL.tab(key);
+    await waitUntilClickable(this.page, sel);
+    await this.page.find(sel).click();
+  }
+
+  /** Abre "Select Permissions" y espera a que el workspace termine de cargar. */
+  async openPermissions(): Promise<PermissionWorkspace> {
+    await this.clickTab('select-permissions');
+    const ws = new PermissionWorkspace(this.page);
+    await ws.waitForLoaded();
+    return ws;
+  }
+}
+
+// ── Workspace de permisos ────────────────────────────────────────────────────────
+
+const SECTIONS_STATE = `[...document.querySelectorAll('${PERMISSIONS_SEL.section}')].map(s => ({
+  label: s.querySelector('${PERMISSIONS_SEL.sectionLabel}')?.innerText.trim() ?? '',
+  expanded: s.classList.contains('permission-matrix__section--expanded'),
+  actions: [...s.querySelectorAll('${PERMISSIONS_SEL.sectionAction}')].map(b => b.innerText.trim()),
+  rows: [...s.querySelectorAll('${ROW}')].map(r => ({
+    name: r.cells[0].innerText.trim(),
+    values: [...r.querySelectorAll('${PERMISSIONS_SEL.toggle}')].map(i => i.checked),
+  })),
+}))`;
+
+/** Firma del estado visible (filas, toggles, estado vacío y pie): sirve para esperar a que la UI se estabilice. */
+const SIGNATURE = `JSON.stringify([${SECTIONS_STATE}, !!document.querySelector('${PERMISSIONS_SEL.emptyState}'),
+  document.querySelector('${PERMISSIONS_SEL.footer}')?.innerText ?? ''])`;
+
+const sectionExpr = (label: string) =>
+  `[...document.querySelectorAll('${PERMISSIONS_SEL.section}')].find(s => s.querySelector('${PERMISSIONS_SEL.sectionLabel}')?.innerText.trim() === ${JSON.stringify(label)})`;
+
+export class PermissionWorkspace {
+  static readonly SEL = PERMISSIONS_SEL;
+
+  constructor(private readonly page: Page) {}
+
+  /** Espera a que el workspace termine de cargar (no ocupado y con filas renderizadas). */
+  async waitForLoaded(timeout = 30_000): Promise<void> {
+    await waitUntil(this.page, `document.querySelector('${PERMISSIONS_SEL.ready}') && document.querySelector('${PERMISSIONS_SEL.row}')`, timeout);
+    await this.settle();
+  }
+
+  /**
+   * Espera a que el estado visible deje de cambiar (tres lecturas iguales seguidas, ≈450 ms). La búsqueda,
+   * el filtro y los botones aplican los cambios en el cliente, sin petición de red que esperar.
+   */
+  async settle(timeout = 10_000): Promise<void> {
+    const end = Date.now() + timeout;
+    let last = '';
+    let stable = 0;
+    while (Date.now() < end) {
+      const now = await this.page.evaluate<string>(SIGNATURE);
+      stable = now === last ? stable + 1 : 0;
+      if (stable >= 2) return;
+      last = now;
+      await this.page.wait(150);
+    }
+  }
+
+  // ── Barra de herramientas ──────────────────────────────────────────────────────
+
+  async toolbar(): Promise<ToolbarState> {
+    return evalJson<ToolbarState>(
+      this.page,
+      `(() => { const s = document.querySelector('${PERMISSIONS_SEL.search}'); const t = document.querySelector('${PERMISSIONS_SEL.typeSelect}');
+        return { searchPlaceholder: s?.placeholder ?? '', searchType: s?.type ?? '', typeLabel: t?.getAttribute('aria-label') ?? '',
+          typeOptions: [...(t?.options ?? [])].filter(o => o.value).map(o => ({ value: o.value, label: o.text.trim() })),
+          globalActions: [...document.querySelectorAll('${PERMISSIONS_SEL.globalAction}')].map(b => b.innerText.trim()) }; })()`,
+    );
+  }
+
+  /** Escribe en la búsqueda (filtra al escribir, sin Enter) y espera a que la matriz se estabilice. */
+  async search(text: string): Promise<void> {
+    await this.page.find(PERMISSIONS_SEL.search).fill(text);
+    await this.settle();
+  }
+
+  /** Borra el texto de la búsqueda. */
+  async clearSearch(): Promise<void> {
+    await this.page.find(PERMISSIONS_SEL.search).clear();
+    await this.settle();
+  }
+
+  async searchValue(): Promise<string> {
+    return this.page.evaluate<string>(`document.querySelector('${PERMISSIONS_SEL.search}')?.value ?? ''`);
+  }
+
+  /** Elige una opción del filtro Type ('' = opción por defecto "Type", sin filtro). */
+  async filterByType(type: EntityTypeFilter): Promise<void> {
+    await this.page.find(PERMISSIONS_SEL.typeSelect).selectOption(type);
+    await this.settle();
+  }
+
+  async typeValue(): Promise<string> {
+    return this.page.evaluate<string>(`document.querySelector('${PERMISSIONS_SEL.typeSelect}')?.value ?? ''`);
+  }
+
+  /** Pulsa "Grant System Access", "Remove All Permissions" o "Full Data Access". */
+  async clickGlobalAction(action: GlobalAction): Promise<void> {
+    await clickElement(
+      this.page,
+      `[...document.querySelectorAll('${PERMISSIONS_SEL.globalAction}')].find(b => b.innerText.trim() === ${JSON.stringify(action)})`,
+      `el botón "${action}"`,
+    );
+    await this.settle();
+  }
+
+  // ── Matriz ─────────────────────────────────────────────────────────────────────
+
+  /** Encabezados de la tabla ("Entities" + columnas de permisos). */
+  async columnHeaders(): Promise<string[]> {
+    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${PERMISSIONS_SEL.headCell}')].map(c => c.innerText.trim())`);
+  }
+
+  /** Estado de todas las secciones renderizadas (con sus filas y toggles). */
+  async sections(): Promise<PermissionSectionState[]> {
+    return evalJson<PermissionSectionState[]>(this.page, SECTIONS_STATE);
+  }
+
+  async section(label: string): Promise<PermissionSectionState | undefined> {
+    return (await this.sections()).find((s) => s.label === label);
+  }
+
+  /** Nombres de las filas visibles, en orden. */
+  async rowNames(): Promise<string[]> {
+    return (await this.sections()).flatMap((s) => s.rows.map((r) => r.name));
+  }
+
+  /** Número de toggles activados en las filas renderizadas. */
+  async checkedCount(): Promise<number> {
+    return this.page.evaluate<number>(`document.querySelectorAll('${PERMISSIONS_SEL.row} ${PERMISSIONS_SEL.toggle}:checked').length`);
+  }
+
+  /** Mensaje de "sin resultados", o null si la matriz tiene filas. */
+  async emptyState(): Promise<EmptyState | null> {
+    return evalJson<EmptyState | null>(
+      this.page,
+      `document.querySelector('${PERMISSIONS_SEL.emptyState}') ? {
+        title: document.querySelector('${PERMISSIONS_SEL.emptyTitle}')?.innerText.trim() ?? '',
+        description: document.querySelector('${PERMISSIONS_SEL.emptyDescription}')?.innerText.trim() ?? '' } : null`,
+    );
+  }
+
+  /** Colapsa o expande una sección con el botón de su cabecera. */
+  async toggleSection(label: string): Promise<void> {
+    await clickElement(this.page, `${sectionExpr(label)}?.querySelector('${PERMISSIONS_SEL.sectionToggle}')`, `la sección "${label}"`);
+    await this.settle();
+  }
+
+  /** Pulsa "Assign All" o "Revoke All" de una sección. */
+  async clickSectionAction(label: string, action: SectionAction): Promise<void> {
+    await clickElement(
+      this.page,
+      `[...(${sectionExpr(label)}?.querySelectorAll('${PERMISSIONS_SEL.sectionAction}') ?? [])].find(b => b.innerText.trim() === ${JSON.stringify(action)})`,
+      `"${action}" en la sección "${label}"`,
+    );
+    await this.settle();
+  }
+
+  private toggleExpr(section: string, row: string, action: PermissionAction): string {
+    const col = PERMISSION_ACTIONS.indexOf(action) + 1;
+    return `[...(${sectionExpr(section)}?.querySelectorAll('${ROW}') ?? [])].find(r => r.cells[0].innerText.trim() === ${JSON.stringify(row)})?.cells[${col}]?.querySelector('${PERMISSIONS_SEL.toggle}')`;
+  }
+
+  /** Pulsa el toggle de un permiso (sección › fila › columna) y espera a que cambie de estado. */
+  async togglePermission(section: string, row: string, action: PermissionAction): Promise<boolean> {
+    const before = await this.isChecked(section, row, action);
+    await clickElement(this.page, this.toggleExpr(section, row, action), `el toggle ${section} › ${row} › ${action}`);
+    await waitUntil(this.page, `(${this.toggleExpr(section, row, action)})?.checked === ${!before}`);
+    await this.settle();
+    return !before;
+  }
+
+  async isChecked(section: string, row: string, action: PermissionAction): Promise<boolean> {
+    const checked = await this.page.evaluate<boolean | null>(`(${this.toggleExpr(section, row, action)})?.checked ?? null`);
+    if (checked === null) throw new Error(`No existe el toggle ${section} › ${row} › ${action}`);
+    return checked;
+  }
+
+  // ── Pie: Save Changes / Cancel ─────────────────────────────────────────────────
+
+  async footer(): Promise<FooterState> {
+    return evalJson<FooterState>(
+      this.page,
+      `{ unsaved: document.querySelector('${PERMISSIONS_SEL.unsavedBadge}') ? document.querySelector('${PERMISSIONS_SEL.unsavedText}')?.innerText.trim() ?? '' : null,
+         buttons: [...document.querySelectorAll('${PERMISSIONS_SEL.footerButton}')].map(b => b.innerText.trim()),
+         saveEnabled: !document.querySelector('${PERMISSIONS_SEL.save}')?.disabled,
+         cancelEnabled: !document.querySelector('${PERMISSIONS_SEL.cancel}')?.disabled }`,
+    );
+  }
+
+  /** Pulsa "Save Changes" (no espera: el caso espera la petición y el toast). */
+  async save(): Promise<void> {
+    await waitUntil(this.page, `!document.querySelector('${PERMISSIONS_SEL.save}')?.disabled`);
+    await waitUntilClickable(this.page, PERMISSIONS_SEL.save);
+    await this.page.find(PERMISSIONS_SEL.save).click();
+  }
+
+  /** Espera a que termine el guardado: botón no ocupado y sin cambios pendientes. */
+  async waitForSaved(timeout = 20_000): Promise<void> {
+    await waitUntil(
+      this.page,
+      `document.querySelector('${PERMISSIONS_SEL.save}')?.getAttribute('aria-busy') === 'false' && !document.querySelector('${PERMISSIONS_SEL.unsavedBadge}')`,
+      timeout,
+    );
+    await this.settle();
+  }
+
+  /** Pulsa "Cancel" (descarta los cambios sin guardar) y espera a que desaparezca el indicador. */
+  async cancel(): Promise<void> {
+    await waitUntilClickable(this.page, PERMISSIONS_SEL.cancel);
+    await this.page.find(PERMISSIONS_SEL.cancel).click();
+    await waitUntil(this.page, `!document.querySelector('${PERMISSIONS_SEL.unsavedBadge}')`);
+    await this.settle();
+  }
+}
