@@ -1,6 +1,6 @@
 /**
  * DatAscend (qa2) – Settings › Roles › Select Permissions
- * Casos de origen: tests/roles/TestCases_09-12-26-15_26_23.csv (módulo "Roles": TC1499–TC1503, TC1600).
+ * Casos de origen: docs/qa-touch/roles/TestCases_09-12-26-15_26_23.csv (módulo "Roles": TC1499–TC1503, TC1600).
  *
  * Aislamiento: los casos dicen "abrir un rol existente"; para no modificar nunca roles del sistema
  * (Administrator, Default role, QA, Anonymous…) cada bloque trabaja sobre su propio rol temporal

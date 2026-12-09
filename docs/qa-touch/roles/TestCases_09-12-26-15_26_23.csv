@@ -1,0 +1,100 @@
+﻿"Module Name","Case Key","Case code","Logged User","Title","Description","Type","Priorities","Estimate","Reference","Precondition","Steps","ExpectedResult","BDD Scripts","Feature Scripts","Mode","Shareable TestCase Details","Tags","New Tags","CreatedDate","UpdatedDate",""
+"Roles","68Vqa7","TC1499","Maria Jose Chacon","[Roles] - Verify that the permission workspace displays all UI elements as defined in the mockup.","<p>Validate that when an administrator opens the Select Permissions tab of a role, the workspace renders all the elements defined in the mockup: search bar, Type filter, global action buttons, collapsible sections with Assign All/Revoke All, permission toggles per entity, and Save Changes/Cancel buttons.</p>","acceptance","critical","","","
+User is logged in with an Administrator role.
+At least one role exists in the system.
+At least one internal entity, one external data source, and system entities exist.","Go to DatAscend and log in with valid Administrator credentials.
+Navigate to Roles from the main navigation header.
+Click on an existing role to open it.
+Click on the ""Select Permissions"" tab.
+Observe the top toolbar of the permission workspace.
+Observe the permissions table structure.
+Observe the permission columns in the table.
+Observe the bottom of the workspace.
+Verify that a Basic Access section exists containing at least Entity, Entity Layout, and User entries.
+Verify that a section exists for Internal Entities and one section per external data source.
+Verify that a section exists for general Configurator-specific permissions.","The user logs in successfully and the dashboard is displayed.
+The Roles list is displayed.
+The role detail view opens showing the Basic Information tab.
+The permission workspace loads displaying all expected UI elements.
+A search input bar and a Type dropdown filter are visible on the left. The buttons ""Grant System Access"", ""Remove All Permissions"", and ""Full Data Access"" are visible on the right.
+Permissions are grouped into collapsible sections (e.g., Core Access, Document Management, System Logs). Each section header displays ""Assign All"" and ""Revoke All"" buttons.
+The columns Get, Update, Create, Delete, Get Own, Update Own, and Delete Own are visible with toggle switches per entity row.
+A ""Save Changes"" button and a ""Cancel"" button are visible at the bottom of the permissions panel.
+The Basic Access section is present and lists Entity, Entity Layout, User, and any other permissions required for basic access.
+Separate sections are displayed for Internal entities and for each external data source configured in the system.
+A section is present containing at least Workflows, Reports, and Roles entries."," "," ","manual","https://multiplied.qatouch.com/case/shareable/p/VQjL/cid/68Vqa7","","-","8765458","2026-08-28 20:31:12","2026-08-28 20:31:12"
+"Roles","7EJXKG","TC1500","Maria Jose Chacon","[Roles] - Verify that the search bar filters permissions in real time across all sections. ","<p>Validate that when a user types into the search input bar in the permission workspace, the UI instantly filters all permission sections to show only matching entities, hiding non-matching rows dynamically as the user types, and restores all rows when the search is cleared.</p>","acceptance","critical","","","
+User is logged in with an Administrator role.
+The permission workspace is open on the Select Permissions tab of an existing role.","Go to DatAscend, log in, open an existing role, and navigate to the ""Select Permissions"" tab.
+Click on the search input bar at the top of the workspace.
+Type a keyword that matches at least one entity name (e.g., ""Rol"").
+Continue typing to narrow the search further (e.g., ""Role"").
+Clear the search input by deleting all typed characters.
+Type a keyword that matches no entity in the workspace (e.g., ""zzzzz"").","The permission workspace is displayed with all sections and entities visible.
+The search input receives focus.
+The workspace instantly filters all sections, showing only rows whose names match the keyword ""Rol"". Non-matching rows are hidden dynamically. The filter applies across all sections simultaneously.
+The displayed results narrow further in real time to match the more specific keyword.
+All permission rows and sections are restored to their full, unfiltered state immediately.
+No entity rows are displayed. A visual indication that no results were found is shown, or all rows are hidden without errors."," "," ","manual","https://multiplied.qatouch.com/case/shareable/p/VQjL/cid/7EJXKG","","-","8765459","2026-08-28 20:37:27","2026-08-28 20:37:27"
+"Roles","9eqzxv","TC1501","Maria Jose Chacon","[Roles] - Verify that the Type dropdown filter correctly shows or hides entities by their type. ","<p>Validate that when a user selects a type option from the Type dropdown (System, Internal, or External), the permission workspace filters the entity rows accordingly, showing only the entities that match the selected type and hiding all others.</p>","acceptance","critical","","","
+User is logged in with an Administrator role.
+The permission workspace is open on the Select Permissions tab of an existing role.
+The system has at least one entity of each type: System, Internal, and External.","Go to DatAscend, log in, open an existing role, and navigate to the ""Select Permissions"" tab.
+Click the ""Type"" dropdown filter at the top of the workspace.
+Select ""Internal"" from the Type dropdown.
+Select ""External"" from the Type dropdown.
+Select ""System"" from the Type dropdown.
+Clear or reset the Type filter to its default state.","The permission workspace is displayed with all entity types visible across all sections.
+The dropdown opens showing available type options (e.g., System, Internal, External).
+The workspace filters to show only Internal entity rows. System and External entities are hidden.
+The workspace filters to show only External entity rows. System and Internal entities are hidden.
+The workspace filters to show only System entity rows. Internal and External entities are hidden.
+All entity types are visible again across all sections. No entities remain hidden."," "," ","manual","https://multiplied.qatouch.com/case/shareable/p/VQjL/cid/9eqzxv","","-","8765460","2026-08-28 20:40:51","2026-08-28 20:40:51"
+"Roles","qzBkJe","TC1502","Maria Jose Chacon","[Roles] - Verify that the global action buttons Grant System Access, Remove All Permissions, and Full Data Access work correctly. ","<p>Validate that the three global action buttons in the permission workspace correctly assign or remove permissions across all entities and sections at once, and that the changes are reflected immediately in the toggle states before saving.</p>","acceptance","critical","","","
+User is logged in with an Administrator role.
+The permission workspace is open on the Select Permissions tab of an existing role.","Go to DatAscend, log in, open an existing role, and navigate to the ""Select Permissions"" tab.
+Click the ""Remove All Permissions"" button.
+Click the ""Grant System Access"" button.
+Click the ""Remove All Permissions"" button again to reset.
+Click the ""Full Data Access"" button.
+Click ""Save Changes"".","The permission workspace is displayed.
+All permission toggles across all sections and entities are turned off immediately. No permissions remain enabled.
+The system-level permissions are enabled across all relevant entities. The toggle states update immediately to reflect the granted permissions.
+All permission toggles are turned off again.
+All permissions across all internal and external entities are enabled immediately. All toggle states update to reflect full access.
+All permission changes are saved successfully in a single request. A success notification is displayed."," "," ","manual","https://multiplied.qatouch.com/case/shareable/p/VQjL/cid/qzBkJe","","-","8765461","2026-08-28 20:47:38","2026-08-28 20:47:38"
+"Roles","XGDJNG","TC1503","Maria Jose Chacon","[Roles] - Verify that section-level Assign All, Revoke All, Save Changes, and Cancel buttons work correctly. ","<p>Validate that the Assign All and Revoke All buttons within each section correctly enable or disable all permissions for that section only, that Save Changes persists all pending changes across sections in a single request, and that Cancel reverts all unsaved changes back to the original permission state.</p>","acceptance","critical","","","
+User is logged in with an Administrator role.
+The permission workspace is open on the Select Permissions tab of an existing role.
+At least two collapsible sections with entities are visible.","Go to DatAscend, log in, open an existing role, and navigate to the ""Select Permissions"" tab.
+Locate a section (e.g., Core Access) and click its ""Assign All"" button.
+Click the ""Revoke All"" button on the same section.
+Make permission changes across two or more different sections by toggling individual permissions.
+Click ""Save Changes"".
+Make additional permission changes without saving.
+Click ""Cancel"".","The permission workspace is displayed with all sections visible.
+All permission toggles within that section are enabled immediately. Toggles in other sections are not affected.
+All permission toggles within that section are disabled immediately. Toggles in other sections remain unchanged.
+The selected toggles update their state immediately across all modified sections.
+All permission changes across all sections are saved in a single request. A success notification is displayed. No partial saves occur.
+without saving.The toggles reflect the new unsaved state.
+All unsaved changes are reverted. The permission toggles return to the state they were in before the unsaved changes were made."," "," ","manual","https://multiplied.qatouch.com/case/shareable/p/VQjL/cid/XGDJNG","","-","8765462","2026-08-28 20:52:32","2026-08-28 20:52:32"
+"Roles","410ynq","TC1600","Maria Jose Chacon","[Roles] - Verify that the unsaved changes guard works correctly on the Role Permissions view.","<p>Validate that making unsaved permission changes triggers the unsaved changes indicator and a confirmation modal when navigating away, that “Stay” keeps the changes intact, that “Leave” discards them, that reverting to the original state clears the indicator, that the browser prompts on refresh, and that saved changes allow navigation without a prompt.</p>","acceptance","critical","","","
+User is logged in with an Administrator role with permissions to manage Roles.
+At least one role exists in the system.","Navigate to Settings → Roles, select any role, and open the “Select Permissions” tab.
+Toggle any permission switch ON or OFF.
+Attempt to navigate away by clicking another tab (e.g., “Basic Information” or “Domains”), the back button, or a sidebar menu link.
+Click “Stay” in the confirmation modal.
+Attempt to navigate away again to trigger the modal and click “Leave”.
+Return to the Select Permissions tab of the same role.
+Toggle any permission to create unsaved changes, then refresh the page (Ctrl+R / Cmd+R).
+Toggle an initially disabled permission ON (unsaved changes indicator appears), then toggle the exact same permission back OFF to revert it to its original state.
+Toggle a permission, click “Save Changes”, and wait for the success toast to appear. Then navigate to another tab or page.","The Select Permissions tab opens displaying all permission toggles.
+The footer enables the “Save Changes” and “Cancel” buttons and displays the unsaved changes indicator badge (● Unsaved changes / ● Cambios sin guardar).
+A confirmation modal appears with the message “You have unsaved changes. Are you sure you want to leave? Your progress will be lost.” with “Stay” and “Leave” buttons.
+The modal closes. Navigation is canceled. The user remains on the “Select Permissions” tab with all modified toggles intact.
+The modal closes. The pending changes are discarded and navigation completes to the target destination.
+The permission toggles are in their original saved state. The unsaved changes badge is not displayed.
+The browser’s native “Leave site? Changes you made may not be saved.” prompt appears.
+The unsaved changes badge disappears. The “Save Changes” button becomes disabled. Clicking other tabs or sidebar links navigates immediately without triggering any warning modal.
+Navigation proceeds seamlessly without any confirmation prompt appearing."," "," ","manual","https://multiplied.qatouch.com/case/shareable/p/VQjL/cid/410ynq","","-","9071075","2026-10-21 22:02:50","2026-10-21 22:02:50"
