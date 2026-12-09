@@ -4,7 +4,7 @@
  * Unifica los selectores del formulario (antes `SEL.email`, `SEL.password`, `SEL.submit`) y los
  * helpers `login` (tests/support/datascend.ts) y `attemptLogin` (tests/users/users.spec.ts).
  */
-import { BASE_URL, credentials, evalJson, waitUntil, type Page } from '../datascend';
+import { BASE_URL, credentials, evalJson, waitForStableLocation, waitUntil, type Page } from '../datascend';
 import { AppShell } from './AppShell';
 
 export const LOGIN_SEL = {
@@ -66,15 +66,18 @@ export class LoginPage {
   }
 
   /**
-   * Inicia sesión (por defecto con la cuenta de QA del `.env`) y espera a salir de `/auth/login`.
-   * No espera a que la app termine de redirigir ni a que haya dominio: para eso, `loggedInPage`
-   * (tests/support/session.ts).
+   * Inicia sesión (por defecto con la cuenta de QA del `.env`), espera a salir de `/auth/login` y a que
+   * la ruta se estabilice: qa2 recarga el documento tras el login, y un `page.go` o `find` lanzado en
+   * plena recarga falla con "Cannot find context with specified id" o agota su timeout.
+   * No espera a que haya dominio seleccionado: para eso, `loggedInPage` (tests/support/session.ts).
    */
   async login(email = credentials().email, password = credentials().password): Promise<void> {
     await this.goto();
     await this.fill(email, password);
     await this.submit();
+    // La lectura puede fallar si coincide con la recarga: se trata como "aún en /auth/login".
     await waitUntil(this.page, `!location.pathname.startsWith('${LoginPage.PATH}')`, 20_000);
+    await waitForStableLocation(this.page);
   }
 
   /**

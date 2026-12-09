@@ -7,6 +7,9 @@ export default defineConfig({
     environment: 'node',
     // Pruebas E2E contra qa2: comparten la misma cuenta, así que van en serie.
     fileParallelism: false,
+    // Runners de GitHub Actions: 2 vCPU. Un solo worker en CI garantiza un único Chromium a la vez aunque
+    // se invoque Vitest sin `--no-file-parallelism`; en local, como mucho 2.
+    maxWorkers: process.env.CI ? 1 : 2,
     sequence: { concurrent: false },
     testTimeout: 120_000,
     hookTimeout: 180_000,

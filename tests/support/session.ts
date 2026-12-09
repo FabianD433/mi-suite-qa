@@ -5,7 +5,7 @@
  * - `api()` — users.spec.ts y notifications.spec.ts (idénticas).
  * - `loggedInPage()` — settings.spec.ts y users.spec.ts.
  */
-import { BASE_URL, newIsolatedPage, waitUntil, type Browser, type Page } from './datascend';
+import { BASE_URL, newIsolatedPage, waitForStableLocation, waitUntil, type Browser, type Page } from './datascend';
 import { LoginPage } from './pages/LoginPage';
 
 export interface ApiResponse<T> {
@@ -36,20 +36,13 @@ export async function api<T = unknown>(page: Page, method: string, path: string,
 }
 
 /**
- * Espera a que `location.pathname` no cambie durante ~1 s (fin de redirecciones de la app).
- * Si la app recarga el documento justo durante la lectura, Vibium falla con "Cannot find context with
- * specified id" (observado ~1 de cada 4 logins en qa2): esa lectura cuenta como "la ruta sigue cambiando".
+ * Espera al fin de las redirecciones y recargas de la app: lecturas consecutivas idénticas de `location.pathname`
+ * (separadas 1 s) con `document.readyState === 'complete'`. Una lectura que falla por recarga del documento
+ * ("Cannot find context with specified id", ~1 de cada 4 logins en qa2) reinicia el contador.
+ * Ver `waitForStableLocation` (tests/support/datascend.ts).
  */
 export async function waitForStablePath(page: Page, timeout = 15_000): Promise<void> {
-  const end = Date.now() + timeout;
-  const path = () => page.evaluate<string>('location.pathname').catch(() => null);
-  let last = await path();
-  for (;;) {
-    await page.wait(1000);
-    const now = await path();
-    if ((now !== null && now === last) || Date.now() > end) return;
-    last = now;
-  }
+  await waitForStableLocation(page, timeout);
 }
 
 /**

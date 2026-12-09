@@ -157,6 +157,52 @@ export async function waitUntil(page: Page, expression: string, timeout = 15_000
 }
 
 /**
+ * Espera a que la app termine de redirigir y de recargar el documento.
+ *
+ * Tras el login, qa2 va a `/dashboard` y ~1 s después RECARGA el documento completo hacia
+ * `/dashboard/welcome`. Un `page.go`, `find` o `evaluate` en ese intervalo falla con "Cannot find context
+ * with specified id", o la recarga borra lo que el test acababa de abrir (drawers, menús) y se acaba en
+ * timeouts de 30 s. Una recarga puede no cambiar la ruta, así que cada lectura deja una marca en `window`
+ * y la siguiente comprueba que siga ahí (mismo documento).
+ *
+ * La ruta se da por estable tras `reads` lecturas consecutivas exitosas, separadas `interval` ms, con
+ * `document.readyState === 'complete'`, el mismo `location.pathname` y el mismo documento. Una lectura
+ * fallida (contexto destruido), un documento aún cargando, una ruta distinta o una marca perdida
+ * reinician el contador. Si no se estabiliza en `timeout`, falla con la última ruta leída.
+ */
+export async function waitForStableLocation(page: Page, timeout = 20_000, interval = 1000, reads = 3): Promise<string> {
+  const end = Date.now() + timeout;
+  const token = `${Date.now()}-${Math.random()}`;
+  // '' = sin lectura válida; si no, '<mismo documento 1|0>|<pathname>'.
+  const read = () =>
+    page
+      .evaluate<string>(
+        `(() => { if (document.readyState !== 'complete') return '';
+          const same = window.__qaStableToken === '${token}'; window.__qaStableToken = '${token}';
+          return (same ? '1' : '0') + '|' + location.pathname; })()`,
+      )
+      .catch(() => '');
+  let streak = 0;
+  let lastPath = '';
+  let lastSeen = '(sin lectura)';
+  for (;;) {
+    const r = await read();
+    if (!r) {
+      streak = 0;
+      lastPath = '';
+    } else {
+      const [same, path] = [r[0] === '1', r.slice(2)];
+      lastSeen = path;
+      streak = same && path === lastPath ? streak + 1 : 1;
+      lastPath = path;
+      if (streak >= reads) return path;
+    }
+    if (Date.now() > end) throw new Error(`La ruta no se estabilizó en ${timeout} ms (última: ${lastSeen})`);
+    await page.wait(interval);
+  }
+}
+
+/**
  * Reevalúa `expression` (puede devolver una Promise) hasta que su valor cumpla `done`
  * o venza el timeout; devuelve el último valor leído para que el `expect` muestre el real.
  */
