@@ -228,7 +228,13 @@ async function validLogin(attempts = 6) {
 // Setup / teardown
 // ────────────────────────────────────────────────────────────────────────────────
 
-let me: { id: string; email: string; isAdmin: boolean; permissions: { roleId: string; role: string; objectItem: string; actionItem: string }[] };
+let me: {
+  id: string;
+  email: string;
+  isAdmin: boolean;
+  roles: { id: string; name: string }[];
+  permissions: { roleId: string; role: string; objectItem: string; actionItem: string }[];
+};
 
 beforeAll(async () => {
   adminToken = (await validLogin()).json.accessToken;
@@ -385,7 +391,13 @@ describe('P0 · Perfil y permisos', () => {
     const res = await get(`/api/v1/users-data/${me.id}/roles`);
     expect(res.status).toBe(200);
     const roleIds = res.json.data.map((r: { id: string }) => r.id).sort();
-    const fromPermissions = [...new Set(me.permissions.map((p) => p.roleId))].sort();
+    expect(roleIds, 'mismos roles asignados que /users/me.roles').toEqual(me.roles.map((r) => r.id).sort());
+    // `permissions` de /users/me incluye además los del rol implícito "Anonymous", que aplica a todo usuario
+    // sin estar asignado (QA Regression le da permisos; en QA2 no tiene ninguno). No es un rol asignado.
+    const anonymous = await get<{ data: { id: string }[] }>(`/api/v1/roles/?limit=5&page=1&${filterQs('item', 'eq', 'Anonymous')}`);
+    expect(anonymous.status).toBe(200);
+    const implicit = new Set(anonymous.json.data.map((r) => r.id));
+    const fromPermissions = [...new Set(me.permissions.map((p) => p.roleId))].filter((id) => !implicit.has(id)).sort();
     expect(roleIds).toEqual(expect.arrayContaining(fromPermissions));
   });
 
@@ -479,12 +491,21 @@ describe('P0 · Paginación y filtros', () => {
     expect(unread.json.pagination.recordsTotal).toBe(count.json.data.unreadCount);
   });
 
+  // El query param `?type=` no filtra (QA2 y QA Regression devuelven todos los workflows); solo pasaba en QA2
+  // porque allí todos son Basic. El filtro real es el genérico key/operator/value, como en los demás listados.
   it('GET /workflow: paginación y filtro por type', async () => {
-    const res = await get('/api/v1/workflow?limit=2&page=1&type=Basic');
-    expect(res.status).toBe(200);
-    expectPagination(res.json.pagination, 1, 2);
-    expect(res.json.data.length).toBeLessThanOrEqual(2);
-    for (const w of res.json.data) expect(w.type).toBe('Basic');
+    const all = await get('/api/v1/workflow?limit=1&page=1');
+    expect(all.status).toBe(200);
+    let matched = 0;
+    for (const type of ['Basic', 'Entity'] as const) {
+      const res = await get(`/api/v1/workflow?limit=2&page=1&${filterQs('type', 'eq', type)}`);
+      expect(res.status).toBe(200);
+      expectPagination(res.json.pagination, 1, 2);
+      expect(res.json.data.length).toBeLessThanOrEqual(2);
+      for (const w of res.json.data) expect(w.type).toBe(type);
+      matched += res.json.pagination.recordsTotal;
+    }
+    expect(matched, 'Basic + Entity cubren todos los workflows').toBe(all.json.pagination.recordsTotal);
   });
 
   it('GET /entities: lista de entidades de la versión activa', async () => {

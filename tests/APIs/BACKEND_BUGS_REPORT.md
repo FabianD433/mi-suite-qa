@@ -1,8 +1,8 @@
-# DatAscend API — Reporte de defectos de backend (QA2)
+# DatAscend API — Reporte de defectos de backend (QA2 y QA Regression)
 
 | | |
 |---|---|
-| **Entorno** | `https://qa2.datascend.net` — API v1.1.0 (OpenAPI 3.0.0) |
+| **Entorno** | `https://qa2.datascend.net` — API v1.1.0 (OpenAPI 3.0.0). Desde 2026-12-10 también `https://qaregression.datascend.net` (ambiente por defecto de la suite; BUG-10 solo allí) |
 | **Fecha** | 2026-11-23 |
 | **Detectado por** | Suites `tests/APIs/critical-endpoints.api.spec.ts`, `security-rbac-latency.api.spec.ts` y `tenant-isolation-contracts.api.spec.ts` (Vitest + `fetch` nativo + Zod) y sondeo manual de la API |
 | **Usuario de prueba** | Cuenta administradora de QA (`.env` → `DATASCEND_EMAIL`) |
@@ -19,7 +19,8 @@
 | **5** | Paginación sin tope de `limit` (OWASP API4, consumo de recursos sin límite) | Media | 2 |
 | **6** | Hash bcrypt de `password` expuesto en `GET /domains/{id}/users` (OWASP API3) | **Alta** (seguridad, CWE-200) | 1 |
 | **7** | Contrato de respuesta inconsistente (`recordsTotal` en `/notifications`) | Baja | 1 |
-| | **Total** | | **19** |
+| **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
+| | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
 Además hay dos hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente) y BUG-06 (500 en `/users/me` bajo concurrencia).
 
@@ -177,6 +178,32 @@ Detectado el 2026-11-30 por los esquemas Zod de `tests/APIs/schemas/api.schemas.
 | BUG-09 | `GET /api/v1/notifications` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/notifications?limit=10&page=1"` | `recordsTotal` de primer nivel = total de registros, como en `/users`, `/roles` y `/workflow` | `recordsTotal: 10` (tamaño de la página) frente a `pagination.recordsTotal: 713` |
 
 Un cliente que lea el `recordsTotal` de primer nivel, como ocurre en los demás listados, muestra contadores o paginación incorrectos. Además, `/notifications` es el único listado sin `recordsFiltered`.
+
+## Grupo 8 — Aislamiento entre dominios en QA Regression (OWASP API1)
+
+Detectado el 2026-12-10 por `tenant-isolation-contracts.api.spec.ts` al migrar la suite a QA Regression, y confirmado con un sondeo manual del mismo escenario. En QA2 estos casos pasan: se marcan con `it.fails` **solo en QA Regression** (`itKnownBugIn(['qaregression'])`), y en QA2 conservan la aserción normal.
+
+**Escenario:**
+- **Dominios:** Tenant A = `DatAscend` y Tenant B = `Domains D`, hermanos (mismo padre, `Multiplied`).
+- **Usuarios:** uno temporal por tenant, cada uno asignado **solo** a su dominio (`GET /users-data/{id}/domains` → `[dominio]`).
+- **Rol:** ambos tienen "Default role", el rol no admin con menos permisos que puede leer la entidad de pruebas. En QA Regression todos los roles no admin con esa lectura ("Default role" y "Lead") incluyen el permiso de sistema `user`.
+- **Registros:** el admin crea uno en cada dominio.
+
+| ID | Endpoint (como usuario del Tenant A) | Esperado | Real | ¿Modifica datos? | Severidad |
+|---|---|---|---|---|---|
+| BUG-10a | `GET /api/v1/users/` · `GET /api/v1/users/{idB}` · `DELETE /api/v1/users-data/{idB}?force=true` | No ve ni gestiona usuarios que solo pertenecen a otro dominio (`401`/`403`/`404`) | Lista y lee al usuario del Tenant B (`200`). **`DELETE … ?force=true` responde `204` y borra físicamente al usuario del B** | **Sí** (borrado físico) | **Alta** |
+| BUG-10b | `PUT /api/v1/entities/{entity}/{idRegistroB}/domain` con `domain: <A>` y body `{"newDomain":"<A>"}` | `403`/`404` | `500` `"Not Found Error for entity: {id}"` (`network.internal_server_error`). Con `domain: <B>` responde `403` correctamente | No: el registro sigue en el B | Media |
+| BUG-10c | `DELETE /api/v1/entities/{entity}/{idRegistroB}` con `domain: <A>` | `403`/`404` | `200` `"… with_id <idB> … deleted"`. Con `domain: <B>` responde `403` correctamente | No: el registro sigue existiendo | Media |
+
+**Impacto:**
+- **BUG-10a:** cualquier rol con el permiso de sistema `user` administra a todos los usuarios del tenant, sin importar a qué dominio pertenezcan. Un usuario restringido al dominio A puede ver, y borrar de forma permanente, a usuarios que solo pertenecen al dominio B. Si los usuarios son globales por diseño, hay que confirmarlo con producto y documentarlo. Aun así, el borrado físico por un usuario de otro dominio es un riesgo alto.
+- **BUG-10b y BUG-10c:** no hay fuga ni modificación de datos (el filtro de dominio se aplica), pero la API miente sobre el resultado:
+  - un `200 deleted` hace creer al cliente que el borrado ocurrió;
+  - un `500` en vez de `404` es un error no controlado que, además, revela que el id existe en otro dominio (enumeración de recursos).
+
+**Recomendación:**
+- **BUG-10a:** acotar `GET/PUT/DELETE /users*` a los usuarios que comparten dominio con quien llama, o reservarlos a administradores globales.
+- **BUG-10b y BUG-10c:** cuando el registro no existe en el dominio del header, responder `404` en `PUT /{id}/domain` y `DELETE /{id}`, igual que ya hacen `GET /{id}` y `PATCH ?filter[id]`.
 
 ---
 

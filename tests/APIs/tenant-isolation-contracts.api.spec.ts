@@ -15,11 +15,12 @@
  *  - `afterAll` (try/finally) borra los registros, borra físicamente (`force=true`) los usuarios y
  *    comprueba que QA2 quede sin residuos.
  *
- * DEFECTOS CONOCIDOS (`it.fails`): BUG-08 y BUG-09 en tests/APIs/BACKEND_BUGS_REPORT.md.
+ * DEFECTOS CONOCIDOS (`it.fails`): BUG-08 y BUG-09 en tests/APIs/BACKEND_BUGS_REPORT.md, y BUG-10 solo en
+ * QA Regression (`itKnownBugIn`): en QA2 esos casos pasan.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { loadEnv, requireEnv, testEntities } from '../support/env';
+import { activeTargetEnv, loadEnv, requireEnv, testEntities, type TargetEnv } from '../support/env';
 import type { ApiResponse as SessionApiResponse } from '../support/session';
 import {
   LoginSuccessSchema,
@@ -45,6 +46,12 @@ const RUN = `qa_api_tenant_${Date.now()}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Señales de que un error interno (SQL, stack, TypeError) se filtró al cliente. */
 const LEAK = /select .* from|invalid input syntax|"dasec"\.|TypeError|ReferenceError|at \w+ \(/i;
+
+/**
+ * `it.fails` en los ambientes donde el defecto está confirmado; `it` en los demás, para no perder la guarda
+ * donde el comportamiento es correcto (p. ej. BUG-10 existe en QA Regression y no en QA2).
+ */
+const itKnownBugIn = (envs: TargetEnv[]) => (envs.includes(activeTargetEnv()) ? it.fails : it);
 
 // ────────────────────────────────────────────────────────────────────────────────
 // Cliente HTTP (fetch nativo)
@@ -370,7 +377,10 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
       expect(res.json?.data ?? null).toBeFalsy();
     });
 
-    it('GET /users no expone al usuario del Tenant B', async () => {
+    // BUG-10a (QA Regression): el Tenant A ya autentica con su usuario temporal, asignado SOLO a su dominio
+    // (verificado en beforeAll), no con la cuenta admin. Todos los roles no admin con lectura sobre la entidad
+    // de pruebas tienen además el permiso de sistema `user`, y los usuarios no se aíslan por dominio.
+    itKnownBugIn(['qaregression'])('GET /users no expone al usuario del Tenant B [BUG-10a]', async () => {
       const res = await get('/api/v1/users/?limit=500&page=1', { token: tokenA });
       if (res.status === 200) {
         expect(res.json.data.map((u: { id: string }) => u.id), 'no debe listar al usuario del Tenant B').not.toContain(userB.id);
@@ -409,7 +419,9 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
       await expectRecBIntact();
     });
 
-    it('PUT /{id}/domain: el Tenant A no puede mover el registro del B a su dominio', async () => {
+    // BUG-10b (QA Regression): con el header de su propio dominio responde 500 "Not Found Error" en vez de
+    // 404. El registro NO se mueve (con el header del B responde 403).
+    itKnownBugIn(['qaregression'])('PUT /{id}/domain: el Tenant A no puede mover el registro del B a su dominio [BUG-10b]', async () => {
       for (const [, domain] of headers()) {
         const res = await request('PUT', `/api/v1/entities/${RECORD_ENTITY_ID}/${recB.id}/domain?version=active`, {
           token: tokenA,
@@ -421,7 +433,9 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
       await expectRecBIntact();
     });
 
-    it('DELETE registro del Tenant B → 403/404 y el registro sigue existiendo', async () => {
+    // BUG-10c (QA Regression): con el header de su propio dominio responde 200 "deleted" aunque el registro
+    // del B no se borra (con el header del B responde 403).
+    itKnownBugIn(['qaregression'])('DELETE registro del Tenant B → 403/404 y el registro sigue existiendo [BUG-10c]', async () => {
       for (const [, domain] of headers()) {
         const res = await request('DELETE', recordPath(recB.id), { token: tokenA, domain });
         expectControlledError(res, [403, 404]);
@@ -429,7 +443,9 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
       await expectRecBIntact();
     });
 
-    it('GET / PUT / DELETE del usuario del Tenant B por ID → 401/403/404 y queda intacto', async () => {
+    // BUG-10a (QA Regression): el Tenant A lee al usuario del B y puede borrarlo físicamente (force=true).
+    // El caso falla en el GET, antes de llegar al DELETE.
+    itKnownBugIn(['qaregression'])('GET / PUT / DELETE del usuario del Tenant B por ID → 401/403/404 y queda intacto [BUG-10a]', async () => {
       expectControlledError(await get(`/api/v1/users/${userB.id}`, { token: tokenA }), [401, 403, 404]);
       expectControlledError(await request('PUT', `/api/v1/users/${userB.id}`, { token: tokenA, body: { firstName: 'Hacked' } }), [401, 403, 404]);
       expectControlledError(await request('DELETE', `/api/v1/users-data/${userB.id}?force=true`, { token: tokenA }), [401, 403, 404]);

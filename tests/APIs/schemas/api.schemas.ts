@@ -96,6 +96,12 @@ export const RoleSchema = z.strictObject({
   data: z.strictObject({ id: Id, item: z.string() }),
 });
 
+/**
+ * Workflow de `GET /workflow`. Valores observados (2026-12-10): `type` Basic | Entity (QA Regression tiene
+ * workflows de entidad; QA2, solo Basic) y `kind` system | field. QA Regression ya no devuelve `meta`,
+ * `categories`, `skipLogs` ni `singleTransaction` (QA2 sí): son opcionales, pero si llegan se valida su tipo.
+ * Sigue siendo `strictObject`: cualquier campo nuevo o sensible rompe el contrato.
+ */
 export const WorkflowSchema = z.strictObject({
   id: Id,
   name: z.string().min(1),
@@ -107,14 +113,14 @@ export const WorkflowSchema = z.strictObject({
   updatedAt: IsoDate,
   logRetentionLimit: NumericString,
   active: z.boolean(),
-  skipLogs: z.boolean(),
-  singleTransaction: z.boolean(),
+  skipLogs: z.boolean().optional(),
+  singleTransaction: z.boolean().optional(),
   runAsUser: Id.nullable(),
-  type: z.string().min(1),
-  kind: z.string().min(1),
+  type: z.enum(['Basic', 'Entity']),
+  kind: z.enum(['system', 'field']),
   priority: NumericString,
-  meta: z.record(z.string(), z.unknown()).nullable(),
-  categories: z.array(z.unknown()),
+  meta: z.record(z.string(), z.unknown()).nullable().optional(),
+  categories: z.array(z.unknown()).optional(),
   data: z.strictObject({ id: Id, name: z.string() }),
 });
 
