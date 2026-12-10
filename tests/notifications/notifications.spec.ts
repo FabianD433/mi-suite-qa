@@ -23,6 +23,7 @@ import {
   type Browser,
   type Page,
 } from '../support/datascend';
+import { testEntities } from '../support/env';
 import { AppShell, SHELL_SEL } from '../support/pages/AppShell';
 import { LoginPage } from '../support/pages/LoginPage';
 import { NOTIF_SEL as N, NotificationsDrawer, type LayoutState } from '../support/pages/NotificationsDrawer';
@@ -33,12 +34,13 @@ const USER_B = {
   email: process.env.DATASCEND_USER_B_EMAIL,
   password: process.env.DATASCEND_USER_B_PASSWORD,
 };
-/** Entidad con "List As" usada en TC1353 (Sprint en qa2; List As = name). */
-const NOTIF_ENTITY_ID = process.env.DATASCEND_NOTIF_ENTITY_ID ?? 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee';
-const NOTIF_ENTITY_LIST_AS = process.env.DATASCEND_NOTIF_ENTITY_LIST_AS ?? 'name';
-/** Entidad con campo de texto enriquecido usada en TC1431 (Ticket en qa2; campo description). */
-const RICH_ENTITY_ID = process.env.DATASCEND_RICHTEXT_ENTITY_ID ?? 'ca6ab3e8-baaa-4194-9bdb-ce55c972975d';
-const RICH_FIELD = process.env.DATASCEND_RICHTEXT_FIELD ?? 'description';
+/** Entidad con "List As" usada en TC1353, según el ambiente (tests/support/env.ts): Sprint/name en qa2, Sprint M/title en qaregression. */
+const NOTIF_ENTITY_ID = process.env.DATASCEND_NOTIF_ENTITY_ID ?? testEntities().record.id;
+const NOTIF_ENTITY_LIST_AS = process.env.DATASCEND_NOTIF_ENTITY_LIST_AS ?? testEntities().record.textField;
+/** Entidad con campo de texto enriquecido usada en TC1431: Ticket en qa2, Ticket M en qaregression (campo description). */
+const RICH = testEntities().richText;
+const RICH_ENTITY_ID = process.env.DATASCEND_RICHTEXT_ENTITY_ID ?? RICH.id;
+const RICH_FIELD = process.env.DATASCEND_RICHTEXT_FIELD ?? RICH.field;
 
 /** Textos de /locales/en/translation.json → notifications.* */
 const T = {
@@ -655,7 +657,7 @@ describe('Notifications', () => {
       const marker = `qa-rich-${since}`;
 
       const pageA = await onDashboard();
-      const id = await createRecord(pageA, RICH_ENTITY_ID, { title: marker, number: since % 100000 });
+      const id = await createRecord(pageA, RICH_ENTITY_ID, { [RICH.titleField]: marker, [RICH.numberField]: since % 100000 });
 
       const pageB = await onDashboard({ email: USER_B.email, password: USER_B.password });
       const html = `<p><strong>${marker}</strong> &amp; detalle con&nbsp;formato <em>enriquecido</em> ${'texto largo '.repeat(20)}</p>`;

@@ -23,18 +23,19 @@ export function loadEnv(file = resolve(process.cwd(), '.env')): void {
   applyTargetEnv(explicitBaseUrl);
 }
 
-/** Ambientes conocidos para `TARGET_ENV` (qa2 es el valor por defecto). */
+/** Ambientes conocidos para `TARGET_ENV` (qaregression es el valor por defecto). */
 export const TARGET_ENVS = {
+  qaregression: 'https://qaregression.datascend.net',
   qa2: 'https://qa2.datascend.net',
   qa3: 'https://qa3.datascend.net',
 } as const;
 
 /**
- * Resuelve DATASCEND_BASE_URL a partir de TARGET_ENV (qa2 | qa3). Precedencia:
+ * Resuelve DATASCEND_BASE_URL a partir de TARGET_ENV (qaregression | qa2 | qa3). Precedencia:
  *  1. DATASCEND_BASE_URL definida en el entorno del proceso (shell / CI): URL explícita, se respeta.
  *  2. TARGET_ENV: p. ej. `TARGET_ENV=qa3 npm run test:smoke` sobreescribe el valor del `.env` local.
  *  3. DATASCEND_BASE_URL del `.env`.
- *  4. qa2.
+ *  4. qaregression.
  */
 function applyTargetEnv(explicitBaseUrl: boolean): void {
   const target = process.env.TARGET_ENV?.trim().toLowerCase();
@@ -44,7 +45,62 @@ function applyTargetEnv(explicitBaseUrl: boolean): void {
     }
     if (!explicitBaseUrl) process.env.DATASCEND_BASE_URL = TARGET_ENVS[target as keyof typeof TARGET_ENVS];
   }
-  process.env.DATASCEND_BASE_URL ||= TARGET_ENVS.qa2;
+  process.env.DATASCEND_BASE_URL ||= TARGET_ENVS.qaregression;
+}
+
+export type TargetEnv = keyof typeof TARGET_ENVS;
+
+/**
+ * Ambiente activo. Con TARGET_ENV definido, ese; si no, el que corresponda al host de DATASCEND_BASE_URL
+ * (p. ej. una URL de qa2 en el `.env`); si el host no es conocido, qaregression.
+ */
+export function activeTargetEnv(): TargetEnv {
+  const target = process.env.TARGET_ENV?.trim().toLowerCase();
+  if (target && target in TARGET_ENVS) return target as TargetEnv;
+  let host = '';
+  try {
+    host = new URL(process.env.DATASCEND_BASE_URL ?? '').host;
+  } catch {}
+  const match = (Object.keys(TARGET_ENVS) as TargetEnv[]).find((k) => new URL(TARGET_ENVS[k]).host === host);
+  return match ?? 'qaregression';
+}
+
+/** Entidades de datos de prueba de cada ambiente: cada base de datos tiene sus propios ids y campos. */
+export interface TestEntities {
+  /**
+   * Entidad interna donde las suites crean registros temporales: CRUD de API, aislamiento multi-tenant,
+   * Owner de los usuarios temporales (Users) y notificaciones con "List As" (TC1353).
+   * `textField` es un campo string libre y además su "List As"; `statusField`, un segundo campo string.
+   */
+  record: { id: string; textField: string; statusField: string };
+  /** Entidad con un campo de texto enriquecido (Notifications TC1431). */
+  richText: { id: string; field: string; titleField: string; numberField: string };
+  /** Entidad con tabla y filtros (Settings TC1585/TC1586). */
+  report: { id: string };
+}
+
+const TEST_ENTITIES: Record<TargetEnv, TestEntities> = {
+  qaregression: {
+    record: { id: 'd3a6f33c-50cd-43e1-b3e4-990b5fccc17d', textField: 'title', statusField: 'status' }, // Sprint M
+    richText: { id: 'bfb5efe9-fa07-4bbc-8470-f8352eb09d8f', field: 'description', titleField: 'title', numberField: 'ticket_number' }, // Ticket M
+    report: { id: '0de25bcc-4992-4175-9804-c411d64a0244' }, // Employees (externa)
+  },
+  qa2: {
+    record: { id: 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee', textField: 'name', statusField: 'status' }, // Sprint
+    richText: { id: 'ca6ab3e8-baaa-4194-9bdb-ce55c972975d', field: 'description', titleField: 'title', numberField: 'number' }, // Ticket
+    report: { id: 'bca60f26-322d-4fb8-8bbb-8c05fbad033a' }, // Employees
+  },
+  // Sin verificar en qa3: hasta hoy usaba los mismos valores por defecto que qa2.
+  qa3: {
+    record: { id: 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee', textField: 'name', statusField: 'status' },
+    richText: { id: 'ca6ab3e8-baaa-4194-9bdb-ce55c972975d', field: 'description', titleField: 'title', numberField: 'number' },
+    report: { id: 'bca60f26-322d-4fb8-8bbb-8c05fbad033a' },
+  },
+};
+
+/** Entidades de prueba del ambiente activo. */
+export function testEntities(): TestEntities {
+  return TEST_ENTITIES[activeTargetEnv()];
 }
 
 export function requireEnv(name: string): string {

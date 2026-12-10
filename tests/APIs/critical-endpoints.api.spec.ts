@@ -22,15 +22,21 @@
  *    proviene del defecto y no de la sesión.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { loadEnv, requireEnv } from '../support/env';
+import { loadEnv, requireEnv, testEntities } from '../support/env';
 
 loadEnv();
 
-const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qa2.datascend.net').replace(/\/$/, '');
+const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qaregression.datascend.net').replace(/\/$/, '');
 const EMAIL = requireEnv('DATASCEND_EMAIL');
 const PASSWORD = requireEnv('DATASCEND_PASSWORD');
-/** Entidad de pruebas con campos string `name` y `status` (Sprint en QA2). */
-const RECORD_ENTITY_ID = process.env.DATASCEND_API_RECORD_ENTITY_ID ?? 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee';
+/**
+ * Entidad de pruebas con dos campos string (texto y estado), según el ambiente activo (tests/support/env.ts):
+ * Sprint (`name`, `status`) en QA2; Sprint M (`title`, `status`) en QA Regression.
+ */
+const RECORD = testEntities().record;
+const RECORD_ENTITY_ID = process.env.DATASCEND_API_RECORD_ENTITY_ID ?? RECORD.id;
+const TEXT_FIELD = process.env.DATASCEND_API_RECORD_TEXT_FIELD ?? RECORD.textField;
+const STATUS_FIELD = process.env.DATASCEND_API_RECORD_STATUS_FIELD ?? RECORD.statusField;
 const PREFIX = 'qa_api_';
 const RUN = `${PREFIX}${Date.now()}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -620,7 +626,7 @@ describe('P0 · Validación de datos inválidos', () => {
   // BUG-03 (grupo 3): el valor objeto llega sin validar de tipo a la capa de persistencia/auditoría y
   // revienta con 500 `TypeError: JSON.stringify cannot serialize cyclic structures.`
   it.fails('POST /entities/{entity} con tipo inválido (objeto en campo string) → 400/422', async () => {
-    const res = await post(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { name: { qa_api: true } }, { domain: domainId });
+    const res = await post(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { [TEXT_FIELD]: { qa_api: true } }, { domain: domainId });
     try {
       expectControlledError(res, [400, 422]);
     } finally {
@@ -629,7 +635,7 @@ describe('P0 · Validación de datos inválidos', () => {
   });
 
   it('POST /entities/{entity} sin header domain → 400', async () => {
-    const res = await post(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { name: `${RUN}_nodomain` });
+    const res = await post(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { [TEXT_FIELD]: `${RUN}_nodomain` });
     try {
       expectControlledError(res, [400]);
     } finally {
@@ -751,26 +757,26 @@ describe('P0 · CRUD sobre recursos temporales (qa_api_*)', () => {
     const name = `${RUN}_record`;
     let id = '';
     try {
-      const created = await post(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { name, status: 'qa_api_new' }, { domain: domainId });
+      const created = await post(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { [TEXT_FIELD]: name, [STATUS_FIELD]: 'qa_api_new' }, { domain: domainId });
       expect(created.status).toBe(201);
       id = own(created.json.data[0].id, 'record', name);
-      expect(created.json.data[0]).toMatchObject({ createdBy: me.id, domain: domainId, data: { name, status: 'qa_api_new' } });
+      expect(created.json.data[0]).toMatchObject({ createdBy: me.id, domain: domainId, data: { [TEXT_FIELD]: name, [STATUS_FIELD]: 'qa_api_new' } });
 
       const read = await get(`/api/v1/entities/${RECORD_ENTITY_ID}/${id}?version=active`, { domain: domainId });
       expect(read.status).toBe(200);
-      expect(read.json.data[0]).toMatchObject({ id, data: { name } });
+      expect(read.json.data[0]).toMatchObject({ id, data: { [TEXT_FIELD]: name } });
 
-      const found = await get(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active&limit=5&page=1&${filterQs('name', 'eq', name)}`, { domain: domainId });
+      const found = await get(`/api/v1/entities/${RECORD_ENTITY_ID}?version=active&limit=5&page=1&${filterQs(TEXT_FIELD, 'eq', name)}`, { domain: domainId });
       expect(found.json.data.map((r: { id: string }) => r.id)).toEqual([id]);
 
       const patch = await mutate('PATCH', `/api/v1/entities/${RECORD_ENTITY_ID}?version=active&filter%5Bid%5D=${id}`, id, {
         domain: domainId,
-        body: { status: 'qa_api_upd' },
+        body: { [STATUS_FIELD]: 'qa_api_upd' },
       });
       expect(patch.status).toBe(200);
       expect(patch.json.data.map((r: { id: string }) => r.id), 'el PATCH solo afecta al registro temporal').toEqual([id]);
       const reread = await get(`/api/v1/entities/${RECORD_ENTITY_ID}/${id}?version=active`, { domain: domainId });
-      expect(reread.json.data[0].data).toMatchObject({ name, status: 'qa_api_upd' });
+      expect(reread.json.data[0].data).toMatchObject({ [TEXT_FIELD]: name, [STATUS_FIELD]: 'qa_api_upd' });
 
       const del = await mutate('DELETE', `/api/v1/entities/${RECORD_ENTITY_ID}/${id}?version=active`, id, { domain: domainId });
       expect(del.status).toBe(200);
@@ -789,7 +795,7 @@ describe('P0 · CRUD sobre recursos temporales (qa_api_*)', () => {
     owned.set(fake, 'record');
     try {
       await expect(mutate('DELETE', `/api/v1/entities/${fake}/truncate`, fake)).rejects.toThrow(/BLOQUEADO/);
-      await expect(mutate('DELETE', `/api/v1/entities/${RECORD_ENTITY_ID}?filter%5Bname%5D=${fake}`, fake)).rejects.toThrow(/BLOQUEADO/);
+      await expect(mutate('DELETE', `/api/v1/entities/${RECORD_ENTITY_ID}?filter%5B${TEXT_FIELD}%5D=${fake}`, fake)).rejects.toThrow(/BLOQUEADO/);
     } finally {
       owned.delete(fake);
     }

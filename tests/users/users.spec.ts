@@ -31,6 +31,7 @@ import {
   type Browser,
   type Page,
 } from '../support/datascend';
+import { testEntities } from '../support/env';
 import { AppShell, SHELL_SEL } from '../support/pages/AppShell';
 import { ConfirmModal } from '../support/pages/ConfirmModal';
 import { FILTER_SEL, FilterDrawer } from '../support/pages/FilterDrawer';
@@ -40,8 +41,8 @@ import { USERS_SEL as U, UsersListPage } from '../support/pages/UsersListPage';
 import { api, loggedInPage as sessionPage, navigate } from '../support/session';
 
 /** Entidad en la que los usuarios temporales crean un registro propio (Sprint en qa2; campo "name"). */
-const RECORD_ENTITY_ID = process.env.DATASCEND_USERS_RECORD_ENTITY_ID ?? 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee';
-const RECORD_ENTITY_FIELD = process.env.DATASCEND_USERS_RECORD_ENTITY_FIELD ?? 'name';
+const RECORD_ENTITY_ID = process.env.DATASCEND_USERS_RECORD_ENTITY_ID ?? testEntities().record.id;
+const RECORD_ENTITY_FIELD = process.env.DATASCEND_USERS_RECORD_ENTITY_FIELD ?? testEntities().record.textField;
 /** Rol y dominio que se asignan a los usuarios temporales para que puedan crear registros. */
 const TEMP_ROLE = 'Administrator';
 const TEMP_DOMAIN = 'PRINCIPAL';

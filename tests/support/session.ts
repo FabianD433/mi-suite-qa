@@ -5,8 +5,70 @@
  * - `api()` — users.spec.ts y notifications.spec.ts (idénticas).
  * - `loggedInPage()` — settings.spec.ts y users.spec.ts.
  */
-import { BASE_URL, newIsolatedPage, waitForStableLocation, waitUntil, type Browser, type Page } from './datascend';
+import { BASE_URL, credentials, newIsolatedPage, waitForStableLocation, waitUntil, type Browser, type Page, type Preferences } from './datascend';
 import { LoginPage } from './pages/LoginPage';
+
+/**
+ * Deja la preferencia de idioma de la cuenta de QA (`.env`) en `language` antes de que la suite E2E abra
+ * sesiones. Las aserciones de texto de la UI están en inglés, y la app aplica el idioma guardado en el
+ * perfil al iniciar sesión: si alguien lo cambió a mano en el ambiente (pasó en QA Regression), la
+ * primera corrida fallaría en cascada.
+ *
+ * Va por API, sin navegador, con la misma petición que hace la pantalla Profile al guardar: `PUT /users/{id}`
+ * con el perfil completo de `GET /users/profile` y solo `preferences.language` cambiado (`PATCH
+ * /users/profile` no existe: 404). Si ya está en ese idioma, no escribe nada. Se ejecuta una vez por
+ * archivo de test (ver tests/support/e2e-setup.ts y `loggedInPage`). Reintenta porque el login puede
+ * devolver de forma intermitente tokens inutilizables (BUG-05, tests/APIs/BACKEND_BUGS_REPORT.md).
+ */
+export function ensureAccountLanguage(language: Preferences['language'] = 'en'): Promise<void> {
+  languageEnsured ??= (async () => {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await setAccountLanguage(language);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    languageEnsured = undefined; // que el siguiente archivo lo vuelva a intentar
+    throw new Error(`No se pudo dejar el idioma de la cuenta en "${language}": ${String(lastError)}`);
+  })();
+  return languageEnsured;
+}
+
+let languageEnsured: Promise<void> | undefined;
+
+async function setAccountLanguage(language: Preferences['language']): Promise<void> {
+  const { email, password } = credentials();
+  const loginRes = await fetch(`${BASE_URL}/api/v1/users/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const token: string | undefined = (await loginRes.json().catch(() => ({})))?.accessToken;
+  if (!loginRes.ok || !token) throw new Error(`login → ${loginRes.status}`);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+  const readProfile = async (): Promise<Record<string, unknown> & { id: string; preferences: Preferences }> => {
+    const res = await fetch(`${BASE_URL}/api/v1/users/profile`, { headers });
+    const profile = (await res.json().catch(() => null))?.data?.[0];
+    if (!res.ok || !profile?.id || !profile.preferences) throw new Error(`GET /users/profile → ${res.status}`);
+    return profile;
+  };
+
+  const profile = await readProfile();
+  if (profile.preferences.language === language) return;
+
+  console.warn(`[session] la cuenta de QA tenía el idioma "${profile.preferences.language}": se cambia a "${language}"`);
+  const put = await fetch(`${BASE_URL}/api/v1/users/${profile.id}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ ...profile, preferences: { ...profile.preferences, language } }),
+  });
+  if (!put.ok) throw new Error(`PUT /users/{id} → ${put.status}: ${(await put.text()).slice(0, 200)}`);
+  const after = (await readProfile()).preferences.language;
+  if (after !== language) throw new Error(`tras el PUT el idioma sigue en "${after}"`);
+}
 
 export interface ApiResponse<T> {
   status: number;
@@ -75,6 +137,8 @@ export interface LoggedInPageOptions {
  * redirige de forma asíncrona y, con qa2 lento, puede tardar; navegar antes puede perderse.
  */
 export async function loggedInPage(b: Browser, opts: LoggedInPageOptions = {}): Promise<Page> {
+  // Solo la cuenta de QA: los usuarios temporales y el "usuario nuevo" (TC1580) conservan su idioma.
+  if (!opts.email) await ensureAccountLanguage('en');
   const { page } = await newIsolatedPage(b, opts.initScript);
   await new LoginPage(page).login(opts.email, opts.password);
   await waitUntil(page, `location.pathname.startsWith('/dashboard') && localStorage.getItem('selectedDomain')`, 45_000);

@@ -4,6 +4,8 @@ import { CiResultsReporter } from './tests/support/ci-results-reporter';
 export default defineConfig({
   test: {
     include: ['tests/**/*.spec.ts'],
+    // Antes de cada archivo E2E: idioma de la cuenta de QA en inglés (ver tests/support/e2e-setup.ts).
+    setupFiles: ['./tests/support/e2e-setup.ts'],
     environment: 'node',
     // Pruebas E2E contra qa2: comparten la misma cuenta, así que van en serie.
     fileParallelism: false,

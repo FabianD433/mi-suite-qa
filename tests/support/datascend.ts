@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach } from 'vitest';
 import { browser } from 'vibium';
-import { loadEnv, requireEnv } from './env';
+import { loadEnv, requireEnv, testEntities } from './env';
 
 loadEnv();
 
@@ -10,15 +10,14 @@ export type Browser = Awaited<ReturnType<typeof browser.start>>;
 export type Page = Awaited<ReturnType<Browser['newPage']>>;
 export type Context = Awaited<ReturnType<Browser['newContext']>>;
 
-export const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qa2.datascend.net').replace(/\/$/, '');
+export const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qaregression.datascend.net').replace(/\/$/, '');
 export const credentials = () => ({
   email: requireEnv('DATASCEND_EMAIL'),
   password: requireEnv('DATASCEND_PASSWORD'),
 });
 
-/** Entidad con tabla y filtros usada en TC1585/TC1586 (Employees en qa2). */
-export const REPORT_ENTITY_PATH =
-  process.env.DATASCEND_REPORT_PATH ?? '/dashboard/entity/bca60f26-322d-4fb8-8bbb-8c05fbad033a';
+/** Entidad con tabla y filtros usada en TC1585/TC1586 (Employees; id según el ambiente, ver tests/support/env.ts). */
+export const REPORT_ENTITY_PATH = process.env.DATASCEND_REPORT_PATH ?? `/dashboard/entity/${testEntities().report.id}`;
 
 export interface Preferences {
   language: 'en' | 'es';

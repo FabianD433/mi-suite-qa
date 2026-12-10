@@ -21,7 +21,7 @@ import type { ApiResponse as SessionApiResponse } from '../support/session';
 
 loadEnv();
 
-const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qa2.datascend.net').replace(/\/$/, '');
+const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qaregression.datascend.net').replace(/\/$/, '');
 const EMAIL = requireEnv('DATASCEND_EMAIL');
 const PASSWORD = requireEnv('DATASCEND_PASSWORD');
 const RUN = `qa_api_rbac_${Date.now()}`;

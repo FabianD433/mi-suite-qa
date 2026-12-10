@@ -9,14 +9,14 @@ on:
     # 08:00 UTC = 02:00 en Costa Rica (UTC-6, sin horario de verano)
     - cron: '0 8 * * *'
   # Ejecución manual con selector de ambiente y modo. push/schedule no tienen inputs:
-  # corren `full` contra `qa2` (ver los `|| 'qa2'` / `|| 'full'` de abajo).
+  # corren `full` contra `qaregression` (ver los `|| 'qaregression'` / `|| 'full'` de abajo).
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Ambiente objetivo (qa2 o qa3)'
+        description: 'Ambiente objetivo (qaregression, qa2 o qa3)'
         type: choice
-        options: [qa2, qa3]
-        default: qa2
+        options: [qaregression, qa2, qa3]
+        default: qaregression
       suite_mode:
         description: 'Modo de ejecución (full = regresión completa, smoke = verificación rápida post-deploy)'
         type: choice
@@ -25,7 +25,7 @@ on:
 
 # Las suites comparten la cuenta de QA de cada ambiente: nunca dos ejecuciones a la vez sobre el mismo.
 concurrency:
-  group: qa-suite-${{ github.event.inputs.environment || 'qa2' }}
+  group: qa-suite-${{ github.event.inputs.environment || 'qaregression' }}
   cancel-in-progress: false
 
 permissions:
@@ -38,10 +38,12 @@ jobs:
     env:
       CI: 'true'
       HEADLESS: 'true'
-      TARGET_ENV: ${{ github.event.inputs.environment || 'qa2' }}
+      TARGET_ENV: ${{ github.event.inputs.environment || 'qaregression' }}
       SUITE_MODE: ${{ github.event.inputs.suite_mode || 'full' }}
-      # qa2 conserva la variable de repositorio DATASCEND_BASE_URL (si existe); qa3 usa su URL fija.
-      DATASCEND_BASE_URL: ${{ github.event.inputs.environment == 'qa3' && 'https://qa3.datascend.net' || vars.DATASCEND_BASE_URL || 'https://qa2.datascend.net' }}
+      # qaregression (por defecto en push/schedule/manual) y qa3 usan su URL fija. qa2 conserva la variable de
+      # repositorio DATASCEND_BASE_URL si existe: así una variable heredada que apunte a qa2 no desvía QA Regression.
+      # Los tres ambientes comparten los mismos secrets DATASCEND_EMAIL / DATASCEND_PASSWORD.
+      DATASCEND_BASE_URL: ${{ github.event.inputs.environment == 'qa3' && 'https://qa3.datascend.net' || github.event.inputs.environment == 'qa2' && (vars.DATASCEND_BASE_URL || 'https://qa2.datascend.net') || 'https://qaregression.datascend.net' }}
       DATASCEND_EMAIL: ${{ secrets.DATASCEND_EMAIL }}
       DATASCEND_PASSWORD: ${{ secrets.DATASCEND_PASSWORD }}
       # Opcionales: si no existen llegan vacías y los casos que las necesitan se omiten (skipIf).
@@ -198,9 +200,9 @@ jobs:
           const cr = now.toLocaleString('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'short', timeStyle: 'short' });
           const repoUrl = env.GITHUB_SERVER_URL + '/' + env.GITHUB_REPOSITORY;
           const sha = env.GITHUB_SHA || '';
-          let host = env.DATASCEND_BASE_URL || 'https://qa2.datascend.net';
+          let host = env.DATASCEND_BASE_URL || 'https://qaregression.datascend.net';
           try { host = new URL(host).host; } catch {}
-          const envLabel = (env.TARGET_ENV || 'qa2').toUpperCase();
+          const envLabel = (env.TARGET_ENV || 'qaregression').toUpperCase();
           const modeLabel = (env.SUITE_MODE || 'full').toUpperCase();
 
           const out = [

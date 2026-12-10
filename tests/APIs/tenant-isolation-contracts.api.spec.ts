@@ -19,7 +19,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { loadEnv, requireEnv } from '../support/env';
+import { loadEnv, requireEnv, testEntities } from '../support/env';
 import type { ApiResponse as SessionApiResponse } from '../support/session';
 import {
   LoginSuccessSchema,
@@ -32,11 +32,15 @@ import {
 
 loadEnv();
 
-const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qa2.datascend.net').replace(/\/$/, '');
+const BASE_URL = (process.env.DATASCEND_BASE_URL ?? 'https://qaregression.datascend.net').replace(/\/$/, '');
 const EMAIL = requireEnv('DATASCEND_EMAIL');
 const PASSWORD = requireEnv('DATASCEND_PASSWORD');
-/** Entidad de pruebas con campo string `name` (Sprint en QA2). */
-const RECORD_ENTITY_ID = process.env.DATASCEND_API_RECORD_ENTITY_ID ?? 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee';
+/**
+ * Entidad de pruebas con un campo string libre, según el ambiente activo (tests/support/env.ts):
+ * Sprint (`name`) en QA2; Sprint M (`title`) en QA Regression.
+ */
+const RECORD_ENTITY_ID = process.env.DATASCEND_API_RECORD_ENTITY_ID ?? testEntities().record.id;
+const TEXT_FIELD = process.env.DATASCEND_API_RECORD_TEXT_FIELD ?? testEntities().record.textField;
 const RUN = `qa_api_tenant_${Date.now()}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Señales de que un error interno (SQL, stack, TypeError) se filtró al cliente. */
@@ -147,7 +151,7 @@ async function createTempUser(label: string): Promise<TempUser> {
 
 async function createTempRecord(domain: string, label: string): Promise<{ id: string; name: string }> {
   const name = `${RUN}_${label}`;
-  const res = await request('POST', `/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { domain, body: { name } });
+  const res = await request('POST', `/api/v1/entities/${RECORD_ENTITY_ID}?version=active`, { domain, body: { [TEXT_FIELD]: name } });
   expect(res.status, `crear registro ${name}: ${bodyText(res).slice(0, 200)}`).toBe(201);
   const id: string = res.json.data[0].id;
   expect(id).toMatch(UUID);
@@ -159,7 +163,7 @@ async function createTempRecord(domain: string, label: string): Promise<{ id: st
 async function adminRecord(id: string): Promise<{ status: number; name?: string; domain?: string }> {
   const res = await get(`/api/v1/entities/${RECORD_ENTITY_ID}/${id}?version=active`, { domain: tempRecords.get(id) });
   const rec = res.status === 200 ? res.json.data[0] : undefined;
-  return { status: res.status, name: rec?.data?.name, domain: rec?.domain };
+  return { status: res.status, name: rec?.data?.[TEXT_FIELD], domain: rec?.domain };
 }
 
 // ────────────────────────────────────────────────────────────────────────────────
@@ -296,7 +300,7 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
     } else {
       const children = domains.filter((d) => d.parentId).sort((a, b) => a.name.localeCompare(b.name));
       const pair = children.flatMap((a) => children.filter((b) => b.id !== a.id && b.parentId === a.parentId).map((b) => [a, b]))[0];
-      expect(pair, 'QA2 necesita dos dominios activos hermanos (mismo padre)').toBeDefined();
+      expect(pair, 'El ambiente necesita dos dominios activos hermanos (mismo padre)').toBeDefined();
       [domainA, domainB] = pair;
     }
     console.info(`[tenant] Tenant A = "${domainA.name}" · Tenant B = "${domainB.name}"`);
@@ -311,7 +315,7 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
     const roles = (await get<{ data: Role[] }>('/api/v1/roles/?limit=100&page=1')).json.data.filter(
       (r) => !r.isAdmin && r.item !== 'Anonymous' && readers.has(r.id),
     );
-    expect(roles.length, `QA2 necesita un rol no admin con permiso "Get" activo sobre la entidad ${RECORD_ENTITY_ID}`).toBeGreaterThan(0);
+    expect(roles.length, `El ambiente necesita un rol no admin con permiso "Get" activo sobre la entidad ${RECORD_ENTITY_ID}`).toBeGreaterThan(0);
     const ranked = await Promise.all(
       roles.map(async (r) => {
         const p = await get<{ data: { permission: boolean }[] }>(`/api/v1/permissions/${r.id}`);
@@ -399,7 +403,7 @@ describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () =
 
     it('PATCH registro del Tenant B (filter[id]) → 403/404 y el registro queda intacto', async () => {
       for (const [, domain] of headers()) {
-        const res = await request('PATCH', `${recordsPath}&filter%5Bid%5D=${recB.id}`, { token: tokenA, domain, body: { name: `${RUN}_hacked` } });
+        const res = await request('PATCH', `${recordsPath}&filter%5Bid%5D=${recB.id}`, { token: tokenA, domain, body: { [TEXT_FIELD]: `${RUN}_hacked` } });
         expectControlledError(res, [403, 404]);
       }
       await expectRecBIntact();
