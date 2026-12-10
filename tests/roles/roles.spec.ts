@@ -729,10 +729,19 @@ describe('Settings › Roles › Select Permissions', () => {
     it('tras guardar (toast de éxito), navegar no pide confirmación', async () => {
       ws = await detail.openPermissions();
       await toggle();
+      expect((await ws.footer()).unsaved).toBe(T.unsaved);
+      // El registro de toasts debe estar activo ANTES del clic: en CI el toast puede aparecer y cerrarse
+      // antes de que el test empiece a esperarlo.
+      const shell = new AppShell(ctx.page);
       await resetTracking(ctx.page);
+      await shell.trackToasts();
       await ws.save();
-      await new AppShell(ctx.page).waitForToast(T.saved);
-      await ws.waitForSaved();
+
+      // Sincroniza con la red y con la UI antes de validar el toast (QA2 puede responder lento en CI).
+      const req = await waitForReq(ctx.page, 'POST', saveUrl(ctx.role.id), 30_000);
+      expect(req.status, `${req.url} → ${req.resp ?? ''} (body: ${req.body ?? ''})`).toBe(200);
+      await ws.waitForSaved(30_000);
+      await shell.waitForToast(T.saved);
       expect(await grantedPermissions(ctx.page, ctx.role.id)).toEqual(['Get:entity']);
 
       await detail.clickTab('basic-info');
