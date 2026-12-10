@@ -43,9 +43,11 @@ import { api, loggedInPage as sessionPage, navigate } from '../support/session';
 /** Entidad en la que los usuarios temporales crean un registro propio (Sprint en qa2; campo "name"). */
 const RECORD_ENTITY_ID = process.env.DATASCEND_USERS_RECORD_ENTITY_ID ?? testEntities().record.id;
 const RECORD_ENTITY_FIELD = process.env.DATASCEND_USERS_RECORD_ENTITY_FIELD ?? testEntities().record.textField;
-/** Rol y dominio que se asignan a los usuarios temporales para que puedan crear registros. */
+/**
+ * Rol y dominio que se asignan a los usuarios temporales para que puedan crear registros. El dominio
+ * depende del ambiente: ver `tempDomain()`.
+ */
 const TEMP_ROLE = 'Administrator';
-const TEMP_DOMAIN = 'PRINCIPAL';
 const PAGE_SIZE = 10;
 
 /** Textos de /locales/{en,es}/translation.json → users.* */
@@ -288,6 +290,30 @@ async function showOnlyUser(page: Page, email: string): Promise<UsersListPage> {
   return list;
 }
 
+let tempDomainName: string | undefined;
+
+/**
+ * Dominio que se asigna a los usuarios temporales: `DATASCEND_USERS_DOMAIN`, el del ambiente
+ * (`userDomain` en TEST_ENTITIES, p. ej. "PRINCIPAL" en qa2) o, si no está configurado (QA Regression),
+ * el primer dominio raíz activo de `GET /api/v1/domains` (o el primero activo si no hay raíz).
+ */
+async function tempDomain(page: Page): Promise<string> {
+  tempDomainName ??= process.env.DATASCEND_USERS_DOMAIN ?? testEntities().userDomain;
+  if (tempDomainName) return tempDomainName;
+  const r = await api<{ data: { name: string; active: boolean; parentId: string | null }[] }>(page, 'GET', '/api/v1/domains');
+  expect(r.status, 'GET /api/v1/domains').toBe(200);
+  const active = r.json.data.filter((d) => d.active);
+  const domain = active.find((d) => !d.parentId) ?? active[0];
+  expect(domain, 'el ambiente tiene al menos un dominio activo').toBeDefined();
+  return (tempDomainName = domain!.name);
+}
+
+/** El tenant alcanzó el límite de usuarios de su licencia (`status_messages.max_users_reached`). */
+class MaxUsersReachedError extends Error {}
+
+/** Toast de `status_messages.max_users_reached` (/locales/{en,es}/translation.json). */
+const MAX_USERS_TOAST = /Maximum number of users reached|número máximo de usuarios/;
+
 /**
  * Asigna o quita un rol/dominio desde la pestaña Roles/Domains de la edición (la abre desde el
  * listado si hace falta) y devuelve la petición que guardó el cambio ('NONE' si ya estaba así).
@@ -327,7 +353,10 @@ async function openEditFromList(page: Page, userId: string): Promise<UserFormPag
   return list.openEdit(userId);
 }
 
-/** Crea un usuario desde "Add User" y lo registra para limpieza. */
+/**
+ * Crea un usuario desde "Add User" y lo registra para limpieza. Si el backend rechaza el alta por el
+ * límite de usuarios de la licencia (toast "Maximum number of users reached"), lanza MaxUsersReachedError.
+ */
 async function createUserViaUi(page: Page, label: string): Promise<TempUser> {
   const ts = Date.now();
   const u = {
@@ -339,8 +368,13 @@ async function createUserViaUi(page: Page, label: string): Promise<TempUser> {
   const list = await goToUsers(page);
   const form = await list.clickAddUser();
   await form.fill(u);
+  const toastsBefore = await page.evaluate<number>('(window.__toasts ?? []).length');
   await form.save();
-  await waitUntil(page, `location.pathname === '${UsersListPage.PATH}'`, 20_000);
+  const limitToast = `(window.__toasts ?? []).slice(${toastsBefore}).some(t => ${MAX_USERS_TOAST}.test(t))`;
+  await waitUntil(page, `location.pathname === '${UsersListPage.PATH}' || ${limitToast}`, 20_000);
+  if (await page.evaluate<boolean>(limitToast)) {
+    throw new MaxUsersReachedError(`No se pudo crear ${u.email}: el tenant alcanzó el límite de usuarios de su licencia`);
+  }
   const { users } = await apiUsers(page, { limit: 1, filter: filterQuery('email', 'eq', u.email) });
   expect(users, `usuario ${u.email} creado`).toHaveLength(1);
   const user = { ...u, id: users[0].id };
@@ -352,7 +386,7 @@ async function createUserViaUi(page: Page, label: string): Promise<TempUser> {
 async function userWithRecord(admin: Page, label: string): Promise<{ user: TempUser; recordId: string }> {
   const user = await createUserViaUi(admin, label);
   await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
-  await setRoleOrDomain(admin, user.id, 'domains', TEMP_DOMAIN, true);
+  await setRoleOrDomain(admin, user.id, 'domains', await tempDomain(admin), true);
   const recordId = await createOwnRecord(user);
   return { user, recordId };
 }
@@ -525,13 +559,27 @@ describe('Settings › Users', () => {
     let list: UsersListPage;
     let total: number;
     const seeded: string[] = [];
+    /** Motivo para omitir la navegación si no se pueden sembrar usuarios suficientes. */
+    let skipReason: string | undefined;
 
     beforeAll(async () => {
       page = await adminPage();
       total = (await apiUsers(page)).total;
       // Precondición del caso: más usuarios activos de los que caben en una página (12 si se muestran 10).
       // Si no los hay, se crean usuarios temporales desde "Add User" (se borran en afterAll).
-      for (let i = total; i < PAGE_SIZE + 2; i++) seeded.push((await createUserViaUi(page, `page${i}`)).id);
+      // "Rows per page" no ofrece menos de 10 filas (ver TC1527), así que no se puede reducir la página. Si el
+      // tenant tiene un límite de usuarios por licencia (QA Regression: 7), el alta falla con
+      // max_users_reached: se omite la navegación y se liberan enseguida los cupos ya usados.
+      try {
+        for (let i = total; i < PAGE_SIZE + 2; i++) seeded.push((await createUserViaUi(page, `page${i}`)).id);
+      } catch (e) {
+        if (!(e instanceof MaxUsersReachedError)) throw e;
+        skipReason =
+          `precondición imposible en este ambiente: hacen falta más de ${PAGE_SIZE} usuarios (página mínima de ` +
+          `"Rows per page") y el tenant alcanzó el límite de usuarios de su licencia con ${total + seeded.length}`;
+        console.warn(`[users] TC1526: ${skipReason}`);
+        for (const id of seeded.splice(0)) await api(page, 'DELETE', `/api/v1/users-data/${id}?force=true`);
+      }
       total = (await apiUsers(page)).total;
       list = await goToUsers(page);
     });
@@ -547,7 +595,8 @@ describe('Settings › Users', () => {
       expect((await list.rows()).length).toBe(Math.min(total, PAGE_SIZE));
     });
 
-    it('">" carga la segunda página y "<" vuelve a la primera', async () => {
+    it('">" carga la segunda página y "<" vuelve a la primera', async (ctx) => {
+      if (skipReason) ctx.skip(skipReason);
       expect(total).toBeGreaterThan(PAGE_SIZE);
       const firstPage = (await list.rows()).map((r) => r.id);
       const page2 = (await apiUsers(page, { page: 2 })).users.map((u) => u.id);
@@ -688,7 +737,7 @@ describe('Settings › Users', () => {
         const shown = (await form.assignments('domains')).filter((d) => d.checked).map((d) => d.itemId);
         expect(shown.sort()).toEqual(await assignedIds(admin, user.id, 'domains'));
 
-        const req = await setRoleOrDomain(admin, user.id, 'domains', TEMP_DOMAIN, true);
+        const req = await setRoleOrDomain(admin, user.id, 'domains', await tempDomain(admin), true);
         expect(req.status).toBeLessThan(300);
         expect(await assignedIds(admin, user.id, 'domains')).toContain(req.itemId);
       });
@@ -716,7 +765,7 @@ describe('Settings › Users', () => {
         // Precondición (idempotente): rol + dominio, normalmente asignados en TC1524. Sin dominio el
         // usuario no llega a /dashboard tras el login, y el caso falla si se ejecuta aislado (-t TC1453).
         await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
-        await setRoleOrDomain(admin, user.id, 'domains', TEMP_DOMAIN, true);
+        await setRoleOrDomain(admin, user.id, 'domains', await tempDomain(admin), true);
       });
 
       it('la edición carga desde la lista, se guarda con éxito y redirige a la lista', async () => {
@@ -771,7 +820,7 @@ describe('Settings › Users', () => {
         user = await ensureUserA();
         // Precondición: el usuario tiene registros propios (rol + dominio asignados en TC1524).
         await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
-        await setRoleOrDomain(admin, user.id, 'domains', TEMP_DOMAIN, true);
+        await setRoleOrDomain(admin, user.id, 'domains', await tempDomain(admin), true);
         recordA = await createOwnRecord(user);
       });
 
@@ -886,7 +935,7 @@ describe('Settings › Users', () => {
         const user = await ensureUserA();
         if (!recordA) {
           await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
-          await setRoleOrDomain(admin, user.id, 'domains', TEMP_DOMAIN, true);
+          await setRoleOrDomain(admin, user.id, 'domains', await tempDomain(admin), true);
           recordA = await createOwnRecord(user);
         }
         const me = (await api<{ data: { id: string; firstName: string; lastName: string } }>(admin, 'GET', '/api/v1/users/me')).json.data;

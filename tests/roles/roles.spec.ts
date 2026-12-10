@@ -26,7 +26,7 @@
  *    recargar es el diálogo `beforeunload` del navegador (se captura con Vibium y se descarta).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { evalJson, startBrowser, waitUntil, type Browser, type Page } from '../support/datascend';
+import { evalJson, startBrowser, waitForStableLocation, waitUntil, type Browser, type Page } from '../support/datascend';
 import { AppShell, SHELL_SEL } from '../support/pages/AppShell';
 import { ConfirmModal } from '../support/pages/ConfirmModal';
 import {
@@ -311,6 +311,23 @@ async function waitForReq(page: Page, method: string, url: RegExp, timeout = 20_
 
 const resetTracking = (page: Page) =>
   page.evaluate(`window.__reqs = []; window.__toasts = []; document.querySelectorAll('${SHELL_SEL.toast}').forEach(t => t.remove())`);
+
+/**
+ * Garantiza que el documento actual registra peticiones y toasts. TRACK va como init script del contexto
+ * (se ejecuta en cada documento, también tras una recarga), y es idempotente: si ya está activo no hace
+ * nada. Se vuelve a evaluar por si una recarga dejó el documento sin él.
+ */
+const ensureTracking = (page: Page) => page.evaluate(TRACK);
+
+/**
+ * Deja una marca en el documento actual y devuelve una función que indica si el documento se recargó desde
+ * entonces (marca perdida o contexto destruido por la recarga).
+ */
+async function markDocument(page: Page): Promise<() => Promise<boolean>> {
+  const token = `${Date.now()}-${Math.random()}`;
+  await page.evaluate(`window.__rolesDocMark = '${token}'`);
+  return () => page.evaluate<boolean>(`window.__rolesDocMark !== '${token}'`).catch(() => true);
+}
 
 const saveUrl = (roleId: string) => new RegExp(`/api/v1/data-studio/${roleId}/permission$`);
 
@@ -666,6 +683,53 @@ describe('Settings › Roles › Select Permissions', () => {
       ({ detail, ws } = await openPermissions(ctx.page, ctx.role));
     });
 
+    /**
+     * Pulsa "Save Changes" con el cambio pendiente y devuelve el POST de guardado ya respondido.
+     *
+     * Antes del clic asegura el registro de peticiones/toasts en el documento actual (`ensureTracking`) y
+     * `ws.save()` espera a que el botón esté habilitado. En CI se vio que el POST no llegaba a registrarse
+     * en `window.__reqs`; si pasa:
+     *  - con el POST en vuelo (status 0), se espera más (el backend puede ir lento);
+     *  - si la SPA recargó el documento (se pierden el cambio y el registro), se reabre "Select Permissions",
+     *    se repite el cambio y se reintenta; si el permiso ya estaba guardado, falla con diagnóstico (el
+     *    toast ya no es verificable);
+     *  - si el clic no se registró (Save sigue habilitado con cambios pendientes), se reintenta el clic.
+     * Máx. 3 intentos; el error final incluye recarga, estado del pie y peticiones registradas.
+     */
+    async function saveChanges(shell: AppShell): Promise<Req> {
+      const sent = `(window.__reqs ?? []).some(r => r.method === 'POST' && ${saveUrl(ctx.role.id)}.test(r.url))`;
+      for (let attempt = 1; ; attempt++) {
+        await ensureTracking(ctx.page);
+        await resetTracking(ctx.page);
+        await shell.trackToasts();
+        const reloaded = await markDocument(ctx.page);
+        await ws.save();
+        try {
+          await waitUntil(ctx.page, sent, 15_000);
+          return await waitForReq(ctx.page, 'POST', saveUrl(ctx.role.id), 30_000);
+        } catch (e) {
+          const didReload = await reloaded();
+          const footer = await ws.footer().catch(() => null);
+          const seen = await reqs(ctx.page).catch(() => []);
+          const diag = `intento ${attempt}/3, recarga del documento: ${didReload}, pie: ${JSON.stringify(footer)}, peticiones: ${JSON.stringify(seen.map((r) => `${r.method} ${r.url} ${r.status}`))}`;
+          if (attempt >= 3) throw new Error(`No se registró el POST de guardado de permisos (${diag})`, { cause: e });
+          console.warn(`[roles] TC1600: sin POST de guardado registrado (${diag}); se reintenta`);
+          if (didReload) {
+            await waitForStableLocation(ctx.page);
+            ws = await detail.openPermissions();
+            if (!(await ws.isChecked(S.basic, 'Entity', 'Get'))) {
+              if ((await grantedPermissions(ctx.page, ctx.role.id)).length > 0) {
+                throw new Error(`La SPA se recargó después de guardar: el toast ya no es verificable (${diag})`, { cause: e });
+              }
+              await toggle();
+            }
+          } else if (!(footer?.saveEnabled && footer.unsaved)) {
+            throw new Error(`"Save Changes" no envió el POST y ya no hay cambios pendientes (${diag})`, { cause: e });
+          }
+        }
+      }
+    }
+
     it('al cambiar un permiso se habilitan "Save Changes" y "Cancel" y aparece "● Unsaved changes"', async () => {
       expect(await toggle()).toBe(true);
       expect(await ws.footer()).toEqual({ unsaved: T.unsaved, buttons: T.footerButtons, saveEnabled: true, cancelEnabled: true });
@@ -731,14 +795,10 @@ describe('Settings › Roles › Select Permissions', () => {
       await toggle();
       expect((await ws.footer()).unsaved).toBe(T.unsaved);
       // El registro de toasts debe estar activo ANTES del clic: en CI el toast puede aparecer y cerrarse
-      // antes de que el test empiece a esperarlo.
+      // antes de que el test empiece a esperarlo. saveChanges lo garantiza en cada intento.
       const shell = new AppShell(ctx.page);
-      await resetTracking(ctx.page);
-      await shell.trackToasts();
-      await ws.save();
-
-      // Sincroniza con la red y con la UI antes de validar el toast (QA2 puede responder lento en CI).
-      const req = await waitForReq(ctx.page, 'POST', saveUrl(ctx.role.id), 30_000);
+      // Sincroniza con la red y con la UI antes de validar el toast (el backend puede responder lento en CI).
+      const req = await saveChanges(shell);
       expect(req.status, `${req.url} → ${req.resp ?? ''} (body: ${req.body ?? ''})`).toBe(200);
       await ws.waitForSaved(30_000);
       await shell.waitForToast(T.saved);

@@ -77,6 +77,11 @@ export interface TestEntities {
   richText: { id: string; field: string; titleField: string; numberField: string };
   /** Entidad con tabla y filtros (Settings TC1585/TC1586). */
   report: { id: string };
+  /**
+   * Dominio que Users asigna a sus usuarios temporales (pestaña Domains) para que puedan crear registros.
+   * Sin valor, la suite toma el primer dominio raíz activo de `GET /api/v1/domains` (ver users.spec.ts).
+   */
+  userDomain?: string;
 }
 
 const TEST_ENTITIES: Record<TargetEnv, TestEntities> = {
@@ -84,17 +89,20 @@ const TEST_ENTITIES: Record<TargetEnv, TestEntities> = {
     record: { id: 'd3a6f33c-50cd-43e1-b3e4-990b5fccc17d', textField: 'title', statusField: 'status' }, // Sprint M
     richText: { id: 'bfb5efe9-fa07-4bbc-8470-f8352eb09d8f', field: 'description', titleField: 'title', numberField: 'ticket_number' }, // Ticket M
     report: { id: '0de25bcc-4992-4175-9804-c411d64a0244' }, // Employees (externa)
+    // userDomain sin fijar: "PRINCIPAL" no existe; se resuelve por API (hoy, el dominio raíz "Multiplied").
   },
   qa2: {
     record: { id: 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee', textField: 'name', statusField: 'status' }, // Sprint
     richText: { id: 'ca6ab3e8-baaa-4194-9bdb-ce55c972975d', field: 'description', titleField: 'title', numberField: 'number' }, // Ticket
     report: { id: 'bca60f26-322d-4fb8-8bbb-8c05fbad033a' }, // Employees
+    userDomain: 'PRINCIPAL',
   },
   // Sin verificar en qa3: hasta hoy usaba los mismos valores por defecto que qa2.
   qa3: {
     record: { id: 'a1d50794-eeea-4e55-9b94-e25f9ed5b3ee', textField: 'name', statusField: 'status' },
     richText: { id: 'ca6ab3e8-baaa-4194-9bdb-ce55c972975d', field: 'description', titleField: 'title', numberField: 'number' },
     report: { id: 'bca60f26-322d-4fb8-8bbb-8c05fbad033a' },
+    userDomain: 'PRINCIPAL',
   },
 };
 
