@@ -6,49 +6,45 @@
  * `openRowMenu`, `closeRowMenu`, `waitForRowState`, `openDeleteModal`, `pickReassignUser`, helpers de
  * paginación). El drawer de filtros es FilterDrawer y el formulario de usuario, UserFormPage.
  *
+ * La tabla, el menú ⋮ y la paginación comunes a los listados de Settings los hereda de SettingsListPage
+ * (`goto`, `waitForLoaded`, `title`, `columnHeaders`, `hasRow`, `waitForRowGone`, `openRowMenu`,
+ * `closeRowMenu` y los helpers de paginación); aquí queda lo propio de Users.
+ *
  * Esperas de red: si la página registra sus peticiones en `window.__reqs` (`{ method, url, status }`,
  * status 0 mientras está pendiente; ver TRACK en users.spec.ts), las esperas de carga exigen además
  * que no quede ninguna petición de listado de usuarios pendiente. Sin ese registro se omite ese
  * criterio.
  */
-import {
-  evalJson,
-  pollEvaluate,
-  waitForOverlaysClosed,
-  waitUntil,
-  waitUntilClickable,
-  type Page,
-} from '../datascend';
-import { navigate } from '../session';
+import { evalJson, waitUntil, type Page } from '../datascend';
 import { AppShell, type Language } from './AppShell';
 import { ConfirmModal, MODAL_SEL } from './ConfirmModal';
+import { LIST_SEL, SettingsListPage } from './SettingsListPage';
 import { UserFormPage } from './UserFormPage';
 import { TreeSelect } from './TreeSelect';
 
-const MENU = '[data-testid="button-menu.menu"]';
-const PAG_LABEL = '.custom-pagination__section:last-child .custom-pagination__label';
+const MENU = LIST_SEL.menu;
 
 export const USERS_SEL = {
-  subheader: '[data-testid="layout.main.subheader"]',
-  addUser: '[data-testid="layout.main.subheader.actions"] button.btn-primary',
-  content: '[data-testid="layout.main.content"]',
-  row: '.rdt_TableRow',
-  headerCol: '.rdt_TableCol',
+  subheader: LIST_SEL.subheader,
+  addUser: LIST_SEL.addButton,
+  content: LIST_SEL.content,
+  row: LIST_SEL.row,
+  headerCol: LIST_SEL.headerCol,
   /** Botón ⋮ de una fila y menú que despliega. */
-  rowMenuBtn: '[data-testid="button-menu"]',
+  rowMenuBtn: LIST_SEL.rowMenuBtn,
   menu: MENU,
-  menuItem: `${MENU} [role=menuitem]`,
+  menuItem: LIST_SEL.menuItem,
   // Ítems del menú ⋮ por tipo (independiente del idioma)
   menuEdit: `${MENU} [role=menuitem] a[href*="/settings/users/edit/"]`,
   menuDelete: `${MENU} [role=menuitem] button.btn-outline-danger`,
   menuActivate: `${MENU} [role=menuitem] button.btn-outline-success`,
-  pagSelect: '.custom-pagination__select',
-  pagLabel: PAG_LABEL,
-  prev: '.custom-pagination__btn[aria-label="Previous Page"]',
-  next: '.custom-pagination__btn[aria-label="Next Page"]',
+  pagSelect: LIST_SEL.pagSelect,
+  pagLabel: LIST_SEL.pagLabel,
+  prev: LIST_SEL.prev,
+  next: LIST_SEL.next,
   sidebarLink: '[data-testid="sidebar"] a.nav-link.active[href="/settings/users"]',
   /** Fila de un usuario y el enlace de su nombre (abre la edición). */
-  rowOf: (id: string) => `[id="row-${id}"]`,
+  rowOf: LIST_SEL.rowOf,
   nameLink: (id: string) => `[id="row-${id}"] [id^="cell-first_name-"] a`,
 } as const;
 
@@ -60,36 +56,17 @@ export interface UserRow {
   inactive: boolean;
 }
 
+/** Fragmento de la URL del GET de listado de usuarios. */
+const USERS_LIST_API = '/api/v1/users/?';
 /** Ninguna petición GET del listado de usuarios pendiente (si la página las registra). */
-const NO_PENDING_LIST = `!(window.__reqs ?? []).some(r => r.method === 'GET' && r.url.includes('/api/v1/users/?') && r.status === 0)`;
-/**
- * Texto del indicador de paginación ("1-10 of 12"). Al cambiar de página el indicador puede no existir
- * un instante: se devuelve '' en vez de fallar con `Cannot read properties of null`.
- */
-const PAG_LABEL_TEXT = `document.querySelector('${PAG_LABEL}')?.innerText?.trim() ?? ''`;
+const NO_PENDING_LIST = `!(window.__reqs ?? []).some(r => r.method === 'GET' && r.url.includes('${USERS_LIST_API}') && r.status === 0)`;
 
-export class UsersListPage {
+export class UsersListPage extends SettingsListPage {
   static readonly SEL = USERS_SEL;
   static readonly PATH = '/settings/users';
 
-  constructor(private readonly page: Page) {}
-
-  /** Carga el listado (con `query` opcional, p. ej. '?page=2') y espera a la tabla. */
-  async goto(query = ''): Promise<void> {
-    await navigate(this.page, `${UsersListPage.PATH}${query}`);
-    await this.waitForLoaded();
-  }
-
-  /** Espera a que la tabla termine de cargar (paginación y filas, sin listado pendiente). */
-  async waitForLoaded(): Promise<void> {
-    await waitUntil(this.page, `document.querySelector('${PAG_LABEL}') && document.querySelector('${USERS_SEL.row}')`, 20_000);
-    await waitUntil(this.page, NO_PENDING_LIST);
-    await this.page.wait(500);
-  }
-
-  /** Primera línea del subheader ("Users" / "Usuarios"). */
-  async title(): Promise<string> {
-    return this.page.evaluate<string>(`document.querySelector('${USERS_SEL.subheader}')?.innerText.split('\\n')[0].trim() ?? ''`);
+  constructor(page: Page) {
+    super(page, { path: UsersListPage.PATH, listApi: USERS_LIST_API });
   }
 
   /** Espera a que el título del subheader empiece por `title` (p. ej. tras cambiar de idioma). */
@@ -119,11 +96,6 @@ export class UsersListPage {
 
   // ── Tabla ──────────────────────────────────────────────────────────────────────
 
-  /** Títulos de las columnas (sin los indicadores de orden ▲▼). */
-  async columnHeaders(): Promise<string[]> {
-    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${USERS_SEL.headerCol}')].map(c => c.innerText.replace(/[▲▼]/g, '').trim())`);
-  }
-
   /**
    * Filas visibles. Con `expectedCount`, espera a que la tabla tenga exactamente ese número de filas
    * (tras cambiar de página se re-renderiza y puede mostrar un estado intermedio).
@@ -142,14 +114,6 @@ export class UsersListPage {
         inactive: r.classList.contains('inactive-row'),
       }))`,
     );
-  }
-
-  async hasRow(userId: string): Promise<boolean> {
-    return this.page.evaluate<boolean>(`!!document.querySelector('${USERS_SEL.rowOf(userId)}')`);
-  }
-
-  async waitForRowGone(userId: string, timeout?: number): Promise<void> {
-    await waitUntil(this.page, `!document.querySelector('${USERS_SEL.rowOf(userId)}')`, timeout);
   }
 
   /** Estado visual de la fila: clase `inactive-row` y opacidad de la celda de email. */
@@ -181,26 +145,7 @@ export class UsersListPage {
     return form;
   }
 
-  // ── Menú ⋮ ─────────────────────────────────────────────────────────────────────
-
-  /** Abre el menú ⋮ de la fila y devuelve el texto de sus opciones. */
-  async openRowMenu(userId: string): Promise<string[]> {
-    const btn = `${USERS_SEL.rowOf(userId)} ${USERS_SEL.rowMenuBtn}`;
-    // Un drawer/modal que aún se está cerrando tapa la columna de acciones (receivesEvents → obscured).
-    await waitForOverlaysClosed(this.page);
-    await waitUntilClickable(this.page, btn);
-    await this.page.find(btn).click();
-    await waitUntil(this.page, `document.querySelector('${USERS_SEL.menuItem}')`);
-    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${USERS_SEL.menuItem}')].map(e => e.innerText.trim())`);
-  }
-
-  async closeRowMenu(): Promise<void> {
-    await this.page.keyboard.press('Escape');
-    await waitUntil(this.page, `!document.querySelector('${MENU}')`).catch(async () => {
-      await this.page.find(USERS_SEL.content).click();
-      await waitUntil(this.page, `!document.querySelector('${MENU}')`);
-    });
-  }
+  // ── Menú ⋮ (openRowMenu / closeRowMenu: SettingsListPage) ───────────────────────
 
   /** ¿El menú abierto tiene esa acción? */
   async hasMenuAction(action: 'edit' | 'delete' | 'activate'): Promise<boolean> {
@@ -272,55 +217,8 @@ export class UsersListPage {
     return new ConfirmModal(this.page);
   }
 
-  // ── Paginación ─────────────────────────────────────────────────────────────────
-
-  /** Opciones de "Rows per page". */
-  async pageSizeOptions(): Promise<string[]> {
-    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${USERS_SEL.pagSelect} option')].map(o => o.value)`);
-  }
-
-  /** Texto del indicador de paginación ('' si aún no está renderizado). */
-  async paginationLabel(): Promise<string> {
-    return this.page.evaluate<string>(PAG_LABEL_TEXT);
-  }
-
-  /**
-   * Espera a que el indicador cumpla `expected` (texto exacto o RegExp); si vence, devuelve el último
-   * valor leído para que el `expect` muestre el real.
-   */
-  async paginationLabelEventually(expected: string | RegExp, timeout = 10_000): Promise<string> {
-    const done = (v: string) => (typeof expected === 'string' ? v === expected : expected.test(v));
-    return pollEvaluate<string>(this.page, PAG_LABEL_TEXT, done, timeout);
-  }
-
-  async nextPage(): Promise<void> {
-    await this.page.find(USERS_SEL.next).click();
-  }
-
-  async prevPage(): Promise<void> {
-    await this.page.find(USERS_SEL.prev).click();
-  }
-
-  /** ¿Está deshabilitado "<" / ">"? Espera a que la paginación se renderice antes de leerlo. */
-  async isPageButtonDisabled(which: 'prev' | 'next'): Promise<boolean> {
-    const sel = USERS_SEL[which];
-    await waitUntil(this.page, `document.querySelector('${sel}') !== null`);
-    return this.page.evaluate<boolean>(`document.querySelector('${sel}')?.disabled === true`);
-  }
-
-  /**
-   * Espera a que termine un cambio de página: indicador con el rango que empieza en `from`, primera fila
-   * igual a `firstRowId` y sin petición de listado pendiente.
-   */
-  async waitForPageChange(from: number, firstRowId: string): Promise<void> {
-    await waitUntil(
-      this.page,
-      `(${PAG_LABEL_TEXT}).startsWith('${from}-') &&
-       document.querySelector('${USERS_SEL.row}')?.id === ${JSON.stringify(`row-${firstRowId}`)} &&
-       ${NO_PENDING_LIST}`,
-      20_000,
-    );
-  }
+  // Paginación: SettingsListPage (pageSizeOptions, paginationLabel, paginationLabelEventually, nextPage,
+  // prevPage, isPageButtonDisabled, waitForPageChange).
 }
 
 // ── Modal de borrado de usuario ──────────────────────────────────────────────────

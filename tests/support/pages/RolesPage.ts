@@ -1,22 +1,39 @@
 /**
  * Page Objects de Settings › Roles:
- *  - RolesPage: listado `/settings/roles` (tabla, "Add Role", acceso desde la cabecera).
+ *  - RolesPage: listado `/settings/roles` (tabla, "Add Role", acceso desde la cabecera). Extiende
+ *    SettingsListPage (tabla, menú ⋮ y paginación comunes a los listados de Settings).
+ *  - RoleFormPage: creación `/settings/roles/create` (Name, Description, Home Report; Save / Cancel).
  *  - RoleDetailPage: detalle `/settings/roles/{id}` con las pestañas Basic Information / Select Permissions /
- *    Select Domains / Select Categories / Select Users.
+ *    Select Domains / Select Categories / Select Users, y los botones Update / Delete / Cancel.
  *  - PermissionWorkspace: pestaña "Select Permissions" (búsqueda, filtro Type, acciones globales, secciones
  *    colapsables con Assign All / Revoke All, matriz de toggles y pie con Save Changes / Cancel).
+ *  - RoleAssignmentTab: pestañas "Select Domains", "Select Categories" y "Select Users" (tabla con un checkbox
+ *    "Select" por fila; cada clic guarda al momento).
  *
- * Selectores verificados en qa2 con Vibium (2026-12-09). La matriz no tiene ids por fila: las filas se
- * identifican por la etiqueta de su sección y el texto de su primera celda, y para hacer un clic real (Vibium,
- * evento de usuario) se marca el elemento con un atributo temporal `data-qa-click`.
+ * Selectores verificados en qa2 con Vibium (2026-12-09); creación, Update, Delete y pestañas de asignación
+ * verificados en QA Regression (2026-12-15), con los flujos de `RolesPage` de `automation-datascend` como
+ * referencia. La matriz no tiene ids por fila: las filas se identifican por la etiqueta de su sección y el texto
+ * de su primera celda, y para hacer un clic real (Vibium, evento de usuario) se marca el elemento con un atributo
+ * temporal `data-qa-click`.
+ *
+ * Comportamiento observado en QA Regression (2026-12-15):
+ *  - "Update" hace `PUT /api/v1/roles/{id}` y se queda en el detalle (toast "The role has been successfully updated.").
+ *  - "Delete" borra AL MOMENTO, sin modal de confirmación (`DELETE /api/v1/roles/{id}` → 204), y vuelve al
+ *    listado mostrando el mismo toast de actualización ("The role has been successfully updated.").
+ *  - Select Domains: marcar → `PUT /api/v1/roles/{id}/domains/{domainId}` (toast "The role has been successfully
+ *    updated."); desmarcar → `DELETE` del mismo recurso, sin toast.
+ *  - Select Categories: marcar → `POST /api/v1/category-menus/roles/{categoryId}` con `{ roleIds: [id] }` (toast
+ *    "Category added successfully."); desmarcar → `DELETE` del mismo recurso (toast "Category removed successfully.").
+ *  - Select Users: marcar → `PUT /api/v1/roles/{id}/users/{userId}` (toast "User added successfully."); desmarcar →
+ *    `DELETE` del mismo recurso (toast "User removed successfully.").
  *
  * Esperas de red: si la página registra sus peticiones en `window.__reqs` (`{ method, url, status }`, status 0
- * mientras está pendiente; ver TRACK en roles.spec.ts), la carga del listado exige además que no quede ninguna
- * petición de roles pendiente. Sin ese registro se omite ese criterio.
+ * mientras está pendiente; ver TRACK en roles.spec.ts y tests/support/network.ts), la carga del listado exige
+ * además que no quede ninguna petición de roles pendiente. Sin ese registro se omite ese criterio.
  */
 import { evalJson, waitUntil, waitUntilClickable, type Page } from '../datascend';
-import { navigate } from '../session';
 import { AppShell } from './AppShell';
+import { SettingsListPage } from './SettingsListPage';
 
 const HEADER = '[data-testid="layout.main.header"]';
 const CONTENT = '[data-testid="layout.main.content"]';
@@ -46,6 +63,24 @@ export const ROLE_DETAIL_SEL = {
   tab: (key: RoleTab) => `${CONTENT} [role=tab][data-rr-ui-event-key="${key}"]`,
   name: `${CONTENT} form #item`,
   description: `${CONTENT} form #description`,
+  /** "Save" en la creación, "Update" en el detalle. */
+  submit: `${CONTENT} form button[type="submit"]`,
+  /** "Delete" del detalle (borra sin confirmación). */
+  delete: `${CONTENT} form button.btn-outline-danger`,
+  cancel: `${CONTENT} form button.btn-light`,
+  labels: `${CONTENT} form label`,
+} as const;
+
+const PANE = `${CONTENT} .tab-pane.active`;
+
+export const ROLE_ASSIGNMENT_SEL = {
+  pane: PANE,
+  row: `${PANE} .rdt_TableRow`,
+  headerCol: `${PANE} .rdt_TableCol`,
+  rowOf: (id: string) => `${PANE} [id="row-${id}"]`,
+  /** Checkbox "Select" de la fila (su `id` es el del dominio, categoría o usuario). */
+  checkbox: (id: string) => `${PANE} .rdt_TableRow input[type="checkbox"][id="${id}"]`,
+  pagSelect: `${PANE} .custom-pagination__select`,
 } as const;
 
 export const PERMISSIONS_SEL = {
@@ -75,6 +110,48 @@ export const PERMISSIONS_SEL = {
 } as const;
 
 export type RoleTab = 'basic-info' | 'select-permissions' | 'select-domains' | 'select-categories' | 'select-users';
+/** Pestañas de asignación del detalle del rol. */
+export type AssignmentTabKind = 'domains' | 'categories' | 'users';
+
+const ASSIGNMENT_TAB: Record<AssignmentTabKind, RoleTab> = {
+  domains: 'select-domains',
+  categories: 'select-categories',
+  users: 'select-users',
+};
+
+/** Fragmento de la URL del GET que carga la tabla de cada pestaña de asignación. */
+const ASSIGNMENT_LIST_API: Record<AssignmentTabKind, string> = {
+  domains: '/api/v1/domains/?',
+  categories: '/api/v1/category-menus/paginated?',
+  users: '/api/v1/users/?',
+};
+
+/** Textos de la UI (en) de Roles verificados en QA Regression. */
+export const ROLE_TEXT = {
+  addRole: 'Add Role',
+  createLabels: ['Name', 'Description', 'Home Report'],
+  updated: 'The role has been successfully updated.',
+  /** Mismo texto que `updated`: el borrado no tiene toast propio (ver la cabecera del archivo). */
+  deleted: 'The role has been successfully updated.',
+  domainAdded: 'The role has been successfully updated.',
+  categoryAdded: 'Category added successfully.',
+  categoryRemoved: 'Category removed successfully.',
+  userAdded: 'User added successfully.',
+  userRemoved: 'User removed successfully.',
+} as const;
+
+export interface RoleBasicInfo {
+  name: string;
+  description: string;
+}
+
+export interface AssignmentRow {
+  /** Id del dominio, categoría o usuario (id del checkbox y de la fila). */
+  id: string;
+  /** Texto de la primera celda (nombre del dominio o categoría, nombre del usuario). */
+  name: string;
+  checked: boolean;
+}
 export type EntityTypeFilter = '' | 'system' | 'internal' | 'external';
 export type GlobalAction = 'Grant System Access' | 'Remove All Permissions' | 'Full Data Access';
 export type SectionAction = 'Assign All' | 'Revoke All';
@@ -148,8 +225,6 @@ export async function clickHeaderNav(page: Page, path: string): Promise<void> {
   await page.find(item).click();
 }
 
-/** Ninguna petición GET del listado de roles pendiente (si la página las registra). */
-const NO_PENDING_LIST = `!(window.__reqs ?? []).some(r => r.method === 'GET' && r.url.includes('/api/v1/roles/?') && r.status === 0)`;
 
 /**
  * Marca con `data-qa-click` el elemento que devuelve `expression` (JS evaluado en la página) y le hace un
@@ -172,16 +247,13 @@ async function clickElement(page: Page, expression: string, description: string)
 
 // ── Listado ──────────────────────────────────────────────────────────────────────
 
-export class RolesPage {
+export class RolesPage extends SettingsListPage {
   static readonly SEL = ROLES_SEL;
   static readonly PATH = '/settings/roles';
 
-  constructor(private readonly page: Page) {}
-
-  /** Carga el listado por URL y espera a la tabla. */
-  async goto(): Promise<void> {
-    await navigate(this.page, RolesPage.PATH);
-    await this.waitForLoaded();
+  constructor(page: Page) {
+    // El listado de roles cabe en una página y no exige el pie de paginación para darlo por cargado.
+    super(page, { path: RolesPage.PATH, listApi: '/api/v1/roles/?', requirePagination: false, settleMs: 300 });
   }
 
   /**
@@ -195,13 +267,6 @@ export class RolesPage {
     await this.waitForLoaded();
   }
 
-  /** Espera a que la tabla termine de cargar (filas renderizadas y sin listado pendiente). */
-  async waitForLoaded(): Promise<void> {
-    await waitUntil(this.page, `document.querySelector('${ROLES_SEL.row}')`, 20_000);
-    await waitUntil(this.page, NO_PENDING_LIST);
-    await this.page.wait(300);
-  }
-
   async title(): Promise<string> {
     return this.page.evaluate<string>(`document.querySelector('${ROLES_SEL.subheaderTitle}')?.innerText.trim() ?? ''`);
   }
@@ -213,11 +278,6 @@ export class RolesPage {
   /** ¿El enlace "Roles" de la cabecera está marcado como activo? */
   async isHeaderLinkActive(): Promise<boolean> {
     return this.page.evaluate<boolean>(`!!document.querySelector('${ROLES_SEL.headerLink(RolesPage.PATH)}.active')`);
-  }
-
-  /** Títulos de las columnas (sin los indicadores de orden ▲▼). */
-  async columnHeaders(): Promise<string[]> {
-    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${ROLES_SEL.headerCol}')].map(c => c.innerText.replace(/[▲▼]/g, '').trim())`);
   }
 
   async rows(): Promise<RoleRow[]> {
@@ -241,6 +301,55 @@ export class RolesPage {
     await detail.waitForLoaded();
     return detail;
   }
+
+  /** Pulsa "Add Role" y espera al formulario de creación. */
+  async clickAddRole(): Promise<RoleFormPage> {
+    await this.clickAdd();
+    const form = new RoleFormPage(this.page);
+    await form.waitForLoaded();
+    return form;
+  }
+}
+
+// ── Creación del rol ─────────────────────────────────────────────────────────────
+
+export class RoleFormPage {
+  static readonly PATH = `${RolesPage.PATH}/create`;
+
+  constructor(private readonly page: Page) {}
+
+  async waitForLoaded(): Promise<void> {
+    await waitUntil(this.page, `location.pathname === '${RoleFormPage.PATH}' && document.querySelector('${ROLE_DETAIL_SEL.name}')`, 20_000);
+    await this.page.wait(300);
+  }
+
+  /** Etiquetas de los campos (sin el asterisco de obligatorio). */
+  async labels(): Promise<string[]> {
+    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${ROLE_DETAIL_SEL.labels}')].map(l => l.innerText.replace('*', '').trim()).filter(Boolean)`);
+  }
+
+  async fill(data: Partial<RoleBasicInfo>): Promise<void> {
+    if (data.name !== undefined) await this.page.find(ROLE_DETAIL_SEL.name).fill(data.name);
+    if (data.description !== undefined) await this.page.find(ROLE_DETAIL_SEL.description).fill(data.description);
+  }
+
+  async isSubmitEnabled(): Promise<boolean> {
+    return this.page.evaluate<boolean>(`document.querySelector('${ROLE_DETAIL_SEL.submit}')?.disabled === false`);
+  }
+
+  /** Pulsa "Save" cuando se habilita. No espera al resultado. */
+  async save(): Promise<void> {
+    await submitWhenEnabled(this.page, '"Save" del rol');
+  }
+}
+
+/** Pulsa el submit del formulario del rol cuando se habilita. */
+async function submitWhenEnabled(page: Page, what: string): Promise<void> {
+  await waitUntil(page, `document.querySelector('${ROLE_DETAIL_SEL.submit}')?.disabled === false`).catch(() => {
+    throw new Error(`El botón ${what} no se habilitó`);
+  });
+  await waitUntilClickable(page, ROLE_DETAIL_SEL.submit);
+  await page.find(ROLE_DETAIL_SEL.submit).click();
 }
 
 // ── Detalle del rol ──────────────────────────────────────────────────────────────
@@ -253,11 +362,15 @@ export class RoleDetailPage {
     readonly roleId: string,
   ) {}
 
-  /** Espera a la vista de detalle con el nombre del rol ya cargado. */
+  /**
+   * Espera a la vista de detalle con el nombre del rol ya cargado. La app recuerda la pestaña activa al recargar:
+   * si es otra que Basic Information (cuyo formulario no se monta), basta con que las pestañas estén renderizadas.
+   */
   async waitForLoaded(): Promise<void> {
     await waitUntil(
       this.page,
-      `location.pathname === '${RolesPage.PATH}/${this.roleId}' && document.querySelector('${ROLE_DETAIL_SEL.name}')?.value`,
+      `location.pathname === '${RolesPage.PATH}/${this.roleId}' && (document.querySelector('${ROLE_DETAIL_SEL.name}')?.value ||
+        (document.querySelector('${ROLE_DETAIL_SEL.activeTab}') && !document.querySelector('${ROLE_DETAIL_SEL.tab('basic-info')}.active')))`,
       20_000,
     );
   }
@@ -296,6 +409,162 @@ export class RoleDetailPage {
     const ws = new PermissionWorkspace(this.page);
     await ws.waitForLoaded();
     return ws;
+  }
+
+  /**
+   * Abre una pestaña de asignación (Select Domains / Categories / Users) y espera a su tabla. Si ya está activa (la app
+   * recuerda la pestaña al recargar) no la pulsa: en QA Regression (2026-12-15), pulsar "Select Users" ya activa mientras
+   * sus datos cargan dispara un bucle de peticiones `GET /roles/{id}/users` + `GET /users/` que no termina.
+   */
+  async openAssignments(kind: AssignmentTabKind): Promise<RoleAssignmentTab> {
+    const active = await this.page.evaluate<boolean>(`!!document.querySelector('${ROLE_DETAIL_SEL.tab(ASSIGNMENT_TAB[kind])}.active')`);
+    if (!active) await this.clickTab(ASSIGNMENT_TAB[kind]);
+    const tab = new RoleAssignmentTab(this.page, kind);
+    await tab.waitForLoaded();
+    return tab;
+  }
+
+  // ── Basic Information: Update / Delete ─────────────────────────────────────────
+
+  /** Rellena los campos de Basic Information indicados. */
+  async fillBasicInfo(data: Partial<RoleBasicInfo>): Promise<void> {
+    if (data.name !== undefined) await this.page.find(ROLE_DETAIL_SEL.name).fill(data.name);
+    if (data.description !== undefined) await this.page.find(ROLE_DETAIL_SEL.description).fill(data.description);
+  }
+
+  /** Texto de los botones del formulario (Update, Delete, Cancel). */
+  async formButtons(): Promise<string[]> {
+    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${CONTENT} form button')].map(b => b.innerText.trim()).filter(Boolean)`);
+  }
+
+  /** Pulsa "Update" cuando se habilita. No espera al resultado (el caso espera el PUT y el toast). */
+  async update(): Promise<void> {
+    await submitWhenEnabled(this.page, '"Update" del rol');
+  }
+
+  /** Pulsa "Delete". En QA Regression borra sin pedir confirmación y vuelve al listado. */
+  async delete(): Promise<void> {
+    await waitUntilClickable(this.page, ROLE_DETAIL_SEL.delete);
+    await this.page.find(ROLE_DETAIL_SEL.delete).click();
+  }
+}
+
+// ── Pestañas de asignación ───────────────────────────────────────────────────────
+
+/**
+ * Pestaña "Select Domains", "Select Categories" o "Select Users" del detalle del rol: tabla (react-data-table)
+ * con un checkbox "Select" por fila cuyo `id` es el del dominio, categoría o usuario. Cada clic guarda al
+ * momento (ver la cabecera del archivo); no hay botón de guardar.
+ */
+export class RoleAssignmentTab {
+  static readonly SEL = ROLE_ASSIGNMENT_SEL;
+
+  constructor(
+    private readonly page: Page,
+    readonly kind: AssignmentTabKind,
+  ) {}
+
+  /**
+   * Sin GET pendiente de la tabla (`listApi`) ni de las asignaciones del rol / categorías (si la página registra sus
+   * peticiones). Otras lecturas de la app (perfil, notificaciones…) no cuentan.
+   */
+  private get idle(): string {
+    return `!(window.__reqs ?? []).some(r => r.method === 'GET' && r.status === 0 &&
+      (r.url.includes(${JSON.stringify(this.listApi)}) || r.url.includes('/api/v1/category-menus') ||
+       (r.url.includes('/api/v1/roles/') && (r.url.includes('/domains') || r.url.includes('/users')))))`;
+  }
+
+  /** Espera a que no quede ninguna lectura de la pestaña pendiente; si vence, lista las pendientes. */
+  private async waitForIdle(timeout = 20_000): Promise<void> {
+    await waitUntil(this.page, this.idle, timeout).catch(async () => {
+      const pending = await evalJson<string[]>(
+        this.page,
+        `(window.__reqs ?? []).filter(r => r.status === 0).map(r => r.method + ' ' + r.url + ' | perf: ' +
+          JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith(r.url)).map(e => [Math.round(e.startTime), Math.round(e.duration), e.responseStatus])))`,
+      ).catch(() => []);
+      throw new Error(`La pestaña ${this.kind} sigue con lecturas pendientes:\n${pending.join('\n')}`);
+    });
+  }
+
+  /** Espera a la tabla de la pestaña (pestaña activa, filas y sin peticiones de lectura pendientes). */
+  async waitForLoaded(): Promise<void> {
+    await waitUntil(
+      this.page,
+      `document.querySelector('${ROLE_DETAIL_SEL.tab(ASSIGNMENT_TAB[this.kind])}')?.classList.contains('active') &&
+       document.querySelector('${ROLE_ASSIGNMENT_SEL.row}')`,
+      20_000,
+    );
+    await this.waitForIdle();
+    await this.page.wait(500);
+  }
+
+  /** Fragmento de la URL del GET que carga la tabla. */
+  get listApi(): string {
+    return ASSIGNMENT_LIST_API[this.kind];
+  }
+
+  /** Títulos de las columnas (sin los indicadores de orden ▲▼). */
+  async columnHeaders(): Promise<string[]> {
+    return evalJson<string[]>(this.page, `[...document.querySelectorAll('${ROLE_ASSIGNMENT_SEL.headerCol}')].map(c => c.innerText.replace(/[▲▼]/g, '').trim())`);
+  }
+
+  /** Filas visibles con su estado de selección. */
+  async rows(): Promise<AssignmentRow[]> {
+    return evalJson<AssignmentRow[]>(
+      this.page,
+      `[...document.querySelectorAll('${ROLE_ASSIGNMENT_SEL.row}')].map(r => ({
+        id: r.querySelector('input[type="checkbox"]')?.id || r.id.replace(/^row-/, ''),
+        name: r.querySelector('[role=cell], [role=gridcell]')?.innerText.trim() ?? '',
+        checked: !!r.querySelector('input[type="checkbox"]')?.checked,
+      }))`,
+    );
+  }
+
+  async hasRow(id: string): Promise<boolean> {
+    return this.page.evaluate<boolean>(`!!document.querySelector('${ROLE_ASSIGNMENT_SEL.checkbox(id)}')`);
+  }
+
+  /** ¿Está marcado el checkbox de la fila? Falla si la fila no está visible. */
+  async isChecked(id: string): Promise<boolean> {
+    const checked = await this.page.evaluate<boolean | null>(`document.querySelector('${ROLE_ASSIGNMENT_SEL.checkbox(id)}')?.checked ?? null`);
+    if (checked === null) throw new Error(`No se encontró la fila ${id} en la pestaña ${this.kind}`);
+    return checked;
+  }
+
+  /**
+   * Espera a que el checkbox de la fila quede en `expected` (p. ej. tras recargar, cuando las asignaciones se
+   * leen después de pintar la tabla). Si vence, devuelve el último valor leído.
+   */
+  async isCheckedEventually(id: string, expected: boolean, timeout = 10_000): Promise<boolean> {
+    await waitUntil(this.page, `document.querySelector('${ROLE_ASSIGNMENT_SEL.checkbox(id)}')?.checked === ${expected}`, timeout).catch(() => undefined);
+    return this.isChecked(id);
+  }
+
+  /**
+   * Marca o desmarca la fila con un clic real en su checkbox y espera a que cambie de estado. No hace nada si ya
+   * está en ese estado (un clic de más revertiría la asignación). No espera a la petición de guardado: el caso
+   * la espera (PUT/POST al marcar, DELETE al desmarcar).
+   */
+  async setChecked(id: string, value: boolean): Promise<void> {
+    if ((await this.isChecked(id)) === value) return;
+    const sel = ROLE_ASSIGNMENT_SEL.checkbox(id);
+    await waitUntilClickable(this.page, sel);
+    await this.page.find(sel).click();
+    await waitUntil(this.page, `document.querySelector('${sel}')?.checked === ${value}`).catch(() => {
+      throw new Error(`El checkbox de ${id} (pestaña ${this.kind}) no cambió a ${value}`);
+    });
+  }
+
+  /** Muestra el mayor número de filas por página de la pestaña (si tiene "Rows per page"). */
+  async showMaxRows(): Promise<void> {
+    const options = await evalJson<string[]>(this.page, `[...document.querySelectorAll('${ROLE_ASSIGNMENT_SEL.pagSelect} option')].map(o => o.value)`);
+    if (options.length === 0) return;
+    const max = options.reduce((a, c) => (Number(c) > Number(a) ? c : a));
+    if ((await this.page.evaluate<string>(`document.querySelector('${ROLE_ASSIGNMENT_SEL.pagSelect}')?.value ?? ''`)) === max) return;
+    await this.page.find(ROLE_ASSIGNMENT_SEL.pagSelect).selectOption(max);
+    await waitUntil(this.page, `document.querySelector('${ROLE_ASSIGNMENT_SEL.pagSelect}')?.value === '${max}'`);
+    await this.waitForIdle();
+    await this.page.wait(500);
   }
 }
 
