@@ -257,7 +257,8 @@ describe.skipIf(!fixture)('Settings › Reports (Report Builder)', () => {
     // Table: filtrada por las 4 variables.
     let dialog = await builder.openSectionConfig(await builder.addSection(SECTIONS.table));
     expect(await dialog.title()).toBe('Section configuration');
-    expect(await dialog.basics()).toEqual({ name: SECTIONS.table.name, view: 'Table', size: '12' });
+    const tableBasics = { name: SECTIONS.table.name, view: 'Table', size: '12' };
+    expect(await dialog.basics(tableBasics)).toEqual(tableBasics);
     await configureQuery(dialog, [
       { field: 'Title', relationship: 'Direct' },
       { field: 'Order', relationship: 'Direct' },

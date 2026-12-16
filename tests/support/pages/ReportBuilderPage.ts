@@ -161,16 +161,36 @@ export class ReportBuilderPage {
     return count;
   }
 
-  /** Cambia nombre, tipo y ancho de la tarjeta `index`. */
+  /**
+   * Cambia tipo, ancho y nombre de la tarjeta `index`. El nombre va al final: cambiar el View re-renderiza la tarjeta
+   * y puede devolver el Name a su valor anterior (en CI quedó '' y el Save no se habilitaba). Tras escribirlo se
+   * comprueba que el valor sigue en el DOM después de una pausa, y se reescribe si se perdió.
+   */
   async setSection(index: number, s: SectionInput): Promise<void> {
     const card = this.sectionExpr(index);
-    const nameSel = await markElement(this.page, `${card}?.querySelector('input[name="name"]')`, `el nombre de la sección ${index}`, 'sec-name');
-    await this.page.find(nameSel).fill(s.name);
     const typeSel = await markElement(this.page, `${card}?.querySelector('select[name="type"]')`, `el tipo de la sección ${index}`, 'sec-type');
     await selectByValue(this.page, typeSel, s.type);
     if (s.width) {
       const widthSel = await markElement(this.page, `${card}?.querySelector('select[name="width"]')`, `el tamaño de la sección ${index}`, 'sec-width');
       await selectByValue(this.page, widthSel, String(s.width));
+    }
+    await this.page.wait(300);
+    const nameValue = `${card}?.querySelector('input[name="name"]')?.value`;
+    for (let i = 1; ; i++) {
+      const nameSel = await markElement(this.page, `${card}?.querySelector('input[name="name"]')`, `el nombre de la sección ${index}`, 'sec-name');
+      await this.page.find(nameSel).fill(s.name);
+      const ok = await waitUntil(this.page, `${nameValue} === ${JSON.stringify(s.name)}`, 3_000).then(
+        () => true,
+        () => false,
+      );
+      // Estable: sigue ahí tras el siguiente render.
+      if (ok) {
+        await this.page.wait(400);
+        if ((await this.page.evaluate<string>(`${nameValue} ?? ''`)) === s.name) return;
+      }
+      if (i >= 3) {
+        throw new Error(`El nombre de la sección ${index} no se mantuvo ("${await this.page.evaluate<string>(`${nameValue} ?? ''`)}" en vez de "${s.name}")`);
+      }
     }
   }
 

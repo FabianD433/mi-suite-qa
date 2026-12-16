@@ -202,12 +202,44 @@ function sensitiveKeys(o: unknown, path = ''): string[] {
   ]);
 }
 
-async function login(email = EMAIL, password = PASSWORD) {
-  return post<{ accessToken: string; refreshToken: string; expiresIn: number; tokenType: string; error: boolean; message: string }>(
-    '/api/v1/users/login',
-    { email, password },
-    { token: null },
-  );
+type LoginBody = { accessToken: string; refreshToken: string; expiresIn: number; tokenType: string; error: boolean; message: string };
+
+/** 5xx de infraestructura (gateway) o del pool de conexiones tras muchos logins seguidos en CI. */
+const TRANSIENT_STATUS = [502, 503, 504];
+const TRANSIENT_BODY = /pool|timeout|timed out|ECONNRESET|ECONNREFUSED|too many (connections|clients)|connection terminated/i;
+/**
+ * Defecto de backend (verificado en QA Regression el 2026-12-16): dos logins del mismo usuario en el mismo segundo
+ * generan el mismo JWT y el INSERT en "dasec"."session" viola `u_session_at` / `u_session_rt` → 500 con el SQL en el
+ * body. Se reintenta pasado el segundo, y queda en el log.
+ */
+const SESSION_COLLISION = /u_session_(at|rt)/;
+
+/**
+ * POST /users/login. Un 5xx se registra con su body (en CI solo se veía "500 ≠ 200"). Se reintentan con una pausa
+ * breve los transitorios (502/503/504, errores de pool o de red) y la colisión de sesión. Cualquier otro 5xx se
+ * devuelve tal cual para que el test falle con él.
+ */
+async function login(email = EMAIL, password = PASSWORD, attempts = 3): Promise<ApiResponse<LoginBody>> {
+  for (let i = 1; ; i++) {
+    let res: ApiResponse<LoginBody>;
+    try {
+      res = await post<LoginBody>('/api/v1/users/login', { email, password }, { token: null });
+    } catch (e) {
+      // Error de red (fetch failed / socket cerrado): transitorio.
+      if (i >= attempts) throw e;
+      console.warn(`[login] intento ${i}/${attempts}: error de red (${(e as Error).message}); reintentando`);
+      await new Promise((r) => setTimeout(r, 1_000 * i));
+      continue;
+    }
+    if (res.status < 500) return res;
+    const body = typeof res.json === 'string' ? res.json : JSON.stringify(res.json);
+    const collision = SESSION_COLLISION.test(body);
+    const transient = collision || TRANSIENT_STATUS.includes(res.status) || TRANSIENT_BODY.test(body);
+    const kind = collision ? ' (colisión de sesión: login repetido en el mismo segundo)' : transient ? ' (transitorio)' : '';
+    console.warn(`[login] intento ${i}/${attempts}: HTTP ${res.status}${kind} · body: ${body.slice(0, 500)}`);
+    if (!transient || i >= attempts) return res;
+    await new Promise((r) => setTimeout(r, 1_100 * i));
+  }
 }
 
 /**

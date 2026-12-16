@@ -93,8 +93,13 @@ export class ReportSectionDialog {
 
   constructor(private readonly page: Page) {}
 
+  /**
+   * Espera al panel y a que el formulario se hidrate: el input Name aparece antes de recibir el valor de la tarjeta.
+   * Si la tarjeta tiene nombre, se espera (sin fallar) a que el panel lo refleje.
+   */
   async waitForOpen(): Promise<void> {
     await waitUntil(this.page, `document.querySelector('${SECTION_DIALOG_SEL.name}')`, 10_000);
+    await waitUntil(this.page, `document.querySelector('${SECTION_DIALOG_SEL.name}')?.value !== ''`, 5_000).catch(() => undefined);
     await this.page.wait(500);
   }
 
@@ -106,7 +111,19 @@ export class ReportSectionDialog {
     return this.page.evaluate<string>(`document.querySelector('${SECTION_DIALOG_SEL.title}')?.innerText.trim() ?? ''`);
   }
 
-  async basics(): Promise<{ name: string; view: string; size: string }> {
+  /**
+   * Name, View y Size del panel. Con `expected`, espera (hasta 10 s) a que el DOM lo refleje antes de leerlo, para no
+   * leer un formulario a medio hidratar; si no llega, devuelve lo que haya y el `expect` del test muestra la diferencia.
+   */
+  async basics(expected?: { name: string; view: string; size: string }): Promise<{ name: string; view: string; size: string }> {
+    if (expected) {
+      const t = (s: string) => `document.querySelector('${s}')?.selectedOptions?.[0]?.text.trim()`;
+      await waitUntil(
+        this.page,
+        `document.querySelector('${SECTION_DIALOG_SEL.name}')?.value === ${JSON.stringify(expected.name)} && ${t(SECTION_DIALOG_SEL.type)} === ${JSON.stringify(expected.view)} && ${t(SECTION_DIALOG_SEL.width)} === ${JSON.stringify(expected.size)}`,
+        10_000,
+      ).catch(() => undefined);
+    }
     return {
       name: await this.page.evaluate<string>(`document.querySelector('${SECTION_DIALOG_SEL.name}')?.value ?? ''`),
       view: await selectedLabel(this.page, SECTION_DIALOG_SEL.type),

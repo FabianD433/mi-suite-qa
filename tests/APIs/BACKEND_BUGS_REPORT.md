@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay dos hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente) y BUG-06 (500 en `/users/me` bajo concurrencia).
+Además hay tres hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia) y BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body).
 
 ### Reproducción
 
@@ -231,6 +231,50 @@ El fallo es estable por token y no por request, con un patrón casi alternado. E
 ### BUG-06 — `/users/me` responde 500 bajo concurrencia (Media)
 
 Con tokens válidos, varias llamadas **en paralelo** a `GET /users/me` devuelven `500 TypeError` en parte de los requests. Las mismas llamadas en serie devuelven siempre `200`. Esto sugiere estado compartido entre requests en el handler o en el middleware de sesión.
+
+### BUG-11 — `POST /users/login` responde 500 con logins del mismo usuario en el mismo segundo, y filtra el SQL (Alta)
+
+Detectado en QA Regression el 2026-12-16 (CI: `@smoke login válido devuelve 200…` falló con `500` en vez de `200`).
+
+**Síntoma:** `POST /api/v1/users/login`, con credenciales válidas, responde `HTTP 500` de forma intermitente cuando el mismo usuario inicia sesión varias veces dentro del mismo segundo (logins concurrentes, o seguidos sin pausa). En 8 logins secuenciales sin pausa, 4 devolvieron `500`; en 8 logins en paralelo (reproducción de abajo), 7 de 8. Con una pausa de más de 1 s entre logins, todos devuelven `200`.
+
+**Causa técnica:** dos logins del mismo usuario en el mismo segundo generan **JWT idénticos**. Probablemente los claims solo varían con `iat`/`exp`, que tienen resolución de segundos, y no hay un `jti` ni otro valor aleatorio. El `INSERT` de la sesión choca entonces con las restricciones de unicidad de la tabla `dasec.session`:
+
+```
+duplicate key value violates unique constraint "u_session_at"   (access_token)
+duplicate key value violates unique constraint "u_session_rt"   (refresh_token)
+```
+
+La excepción no se controla y llega al cliente como `500`, con `errors: ["network.internal_server_error"]`.
+
+**Riesgo de seguridad adicional:** igual que en el Grupo 1 (CWE-209), el `message` del `500` incluye la sentencia SQL completa. Expone el esquema, la tabla y todas las columnas de la sesión:
+
+```json
+{"error":true,"status":500,"message":"error: insert into \"dasec\".\"session\" (\"access_token\", \"created_at\", \"finished_at\", \"image\", \"refresh_token\", \"remoteaddr\", \"updated_at\", \"user_agent\", \"user_id\", \"username\") values ($1, $2, …, $10) returning * - duplicate key value violates unique constraint \"u_session_at\"","errors":["network.internal_server_error"]}
+```
+
+Además, que dos sesiones distintas puedan recibir el mismo token indica que los tokens son predecibles y no únicos por sesión. Si el `INSERT` no fallara (por ejemplo, sin la restricción), dos clientes compartirían la misma sesión, y un logout de uno revocaría la del otro. Posiblemente esto esté relacionado con BUG-05.
+
+**Reproducción** (no modifica datos: solo crea sesiones de la cuenta de QA):
+
+```bash
+BASE=https://qaregression.datascend.net
+BODY='{"email":"<qa-email>","password":"<qa-password>"}'
+# 8 logins en paralelo: varios coinciden en el mismo segundo
+for i in $(seq 8); do
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE/api/v1/users/login" \
+    -H 'Content-Type: application/json' -d "$BODY" &
+done; wait
+# Esperado: 8 × 200 · Actual: mezcla de 200 y 500
+# Para ver el body del 500 (con el SQL):
+for i in 1 2 3; do curl -s -X POST "$BASE/api/v1/users/login" -H 'Content-Type: application/json' -d "$BODY" | jq -c 'select(.status==500)'; done
+```
+
+**Recomendación:**
+- Incluir en cada token un `jti` aleatorio (UUID v4) o un identificador de sesión único, para que dos logins nunca produzcan el mismo JWT.
+- Capturar los errores de la base de datos en el login y responder un error genérico sin el SQL, como ya se pide para el Grupo 1.
+
+**Mitigación en la suite:** `login()` en `critical-endpoints.api.spec.ts` registra el body de cualquier `5xx` y reintenta, pasado el segundo, cuando detecta `u_session_at` / `u_session_rt`. No se marca con `it.fails` porque es intermitente.
 
 ### Observación — información de infraestructura en el JWT (Baja)
 
