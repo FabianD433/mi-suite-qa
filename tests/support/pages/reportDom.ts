@@ -1,7 +1,8 @@
 /**
  * Utilidades DOM compartidas por los Page Objects del Report Builder (ReportBuilderPage, ReportSectionDialog,
- * ReportVariableDialog). Muchos controles del builder no tienen id ni testid: se localizan por texto o por posición,
- * se marcan con un atributo temporal y se pulsan con un clic real de Vibium (evento de usuario).
+ * ReportVariableDialog) y de Studio (StudioPage, StudioEntityPanel, StudioRelationshipDialog, StudioPermissionsTab).
+ * Muchos de esos controles no tienen id ni testid: se localizan por texto o por posición, se marcan con un atributo
+ * temporal y se pulsan con un clic real de Vibium (evento de usuario).
  */
 import { waitUntil, waitUntilClickable, type Page } from '../datascend';
 
@@ -79,6 +80,16 @@ export async function selectByValue(page: Page, selectSelector: string, value: s
     );
     if (ok) return;
     if (i >= 3) throw new Error(`No se pudo elegir "${value}" en ${selectSelector}`);
+  }
+}
+
+/** Marca o desmarca una casilla (`selector` CSS) con un clic real y verifica el estado; reintenta si el clic se pierde. */
+export async function setCheckbox(page: Page, selector: string, on: boolean): Promise<void> {
+  const checked = `!!document.querySelector('${selector}')?.checked`;
+  for (let i = 1; (await page.evaluate<boolean>(checked)) !== on; i++) {
+    if (i > 3) throw new Error(`No se pudo ${on ? 'marcar' : 'desmarcar'} ${selector}`);
+    await clickElement(page, `document.querySelector('${selector}')`, `la casilla ${selector}`);
+    await waitUntil(page, `${checked} === ${on}`, 3_000).catch(() => undefined);
   }
 }
 

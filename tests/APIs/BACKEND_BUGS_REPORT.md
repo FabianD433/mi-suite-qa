@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay tres hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia) y BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body).
+Además hay cuatro hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar; **3 entidades pendientes de limpieza en backend**).
 
 ### Reproducción
 
@@ -275,6 +275,83 @@ for i in 1 2 3; do curl -s -X POST "$BASE/api/v1/users/login" -H 'Content-Type: 
 - Capturar los errores de la base de datos en el login y responder un error genérico sin el SQL, como ya se pide para el Grupo 1.
 
 **Mitigación en la suite:** `login()` en `critical-endpoints.api.spec.ts` registra el body de cualquier `5xx` y reintenta, pasado el segundo, cuando detecta `u_session_at` / `u_session_rt`. No se marca con `it.fails` porque es intermitente.
+
+### BUG-12 — `POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física, que `DELETE /entities/` no puede borrar (Alta)
+
+Detectado en QA Regression el 2026-12-16 al desarrollar `tests/studio/studio.spec.ts` (Studio, Fase 4).
+
+**Síntoma:**
+
+1. `POST /api/v1/entities/?version=active` (alta de una entidad desde Studio o por API) guarda los metadatos en ~2 s. La entidad aparece enseguida en `GET /api/v1/entities/` y `GET /api/v1/entities/{id}/fields` responde `200`. Pero la petición no responde: Cloudflare corta a los **~125 s con `524`**, y la UI muestra el toast "Error creating entity.".
+2. En parte de los casos, la **tabla física de PostgreSQL no llega a crearse**. La entidad queda huérfana:
+   - Listar sus registros responde `500` y filtra el SQL (igual que el Grupo 1, CWE-209):
+     ```
+     GET /api/v1/entities/{id}?version=active&page=1&limit=1   (header domain)
+     500 — error: select count(*) as "count" from "public"."qa_e2e_rel_1797435306747" where … - relation "public.qa_e2e_rel_1797435306747" does not exist
+     ```
+   - Borrarla falla, y el mismo id sigue apareciendo en `GET /api/v1/entities/`:
+     ```
+     DELETE /api/v1/entities/?version=active&entities={id}
+     404 — Not Found Error for entity {id}: status_messages.entity_does_not_exists
+     ```
+   - Studio (panel de la entidad → Delete) usa el mismo endpoint, así que **no hay forma de limpiarla ni por API ni por la UI**.
+
+**Cuándo ocurre (observado):**
+
+| Alta | Cliente | ¿Tabla creada? |
+|---|---|---|
+| Exploración manual (mañana del 2026-12-16), 3 entidades | Esperó el `524` | Sí (registros creados y borrados con normalidad) |
+| Ejecución 1 de la suite: entidad por la UI y por API | Cortó la conexión antes del `524` (recarga / navegación a los ~10 s) | **No** |
+| Ejecución 2 de la suite: entidad por API desde Node | Esperó el `524` (125 s) | **No** |
+
+**Causa probable** (sin acceso al backend; a confirmar):
+
+- Los metadatos (`GET /entities/`, `/fields`) se confirman en una operación separada y anterior a la creación de la tabla, que tarda o se bloquea hasta el timeout.
+- Si la creación de la tabla falla o se revierte (al cortarse la conexión o por otra causa), los metadatos no se revierten.
+- Desde que existe la primera entidad huérfana, ninguna alta nueva ha creado su tabla. Es posible que el proceso de alta recorra el esquema y falle por las huérfanas.
+- Por otro lado, `DELETE /entities/` parece validar la existencia de la entidad contra la tabla (o contra un estado que solo queda bien con la tabla), así que la considera inexistente aunque sus metadatos sigan publicados.
+
+**Entidades huérfanas pendientes de borrar en backend (QA Regression)** — todas temporales de la suite (prefijo `qa_e2e_`), sin registros, relaciones, menús ni traducciones asociadas:
+
+| objectName | id |
+|---|---|
+| `qa_e2e_ent_1797434829019` | `1c240710-1461-4563-af1e-de054f79449e` |
+| `qa_e2e_rel_1797434829019` | `a5d27397-5b1b-4eb6-a970-d2baaee8a8a7` |
+| `qa_e2e_rel_1797435306747` | `309f7bcc-f2c9-4ff9-88fc-9f80c6b6ebc2` |
+
+**Impacto:**
+- Las entidades quedan visibles en Studio y en el selector de entidades relacionadas, pero inutilizables.
+- Tras una alta fallida, el usuario no puede reintentar con el mismo `objectName` ni borrar el resultado.
+- Hasta que se corrija, la suite de Studio no puede correr contra QA Regression sin acumular basura de esquema.
+
+**Reproducción** (CREA UNA ENTIDAD que quizá no se pueda borrar después: solo en un ambiente desechable y con aprobación del equipo de backend):
+
+```bash
+BASE=https://qaregression.datascend.net
+NAME=qa_e2e_rel_$(date +%s%3N)
+time curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE/api/v1/entities/?version=active" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"object_name":"'$NAME'","object_label":"QA Probe","listAs":["name"],"fields":[
+        {"name":"id","label":"id","type":"integer","required":true,"indexable":true,"editable":false,"comments":"Default Id field","len":0,"size":0},
+        {"name":"name","label":"Name","type":"string","required":true,"indexable":true,"editable":true,"comments":"","len":0,"size":0}]}'
+# Actual: 524 tras ~125 s (esperado: 201 en pocos segundos)
+ID=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/entities/?version=active" | jq -r --arg n "$NAME" '.data[]|select(.objectName==$n).id')
+curl -s -H "Authorization: Bearer $TOKEN" -H "domain: <domainId>" "$BASE/api/v1/entities/$ID?version=active&page=1&limit=1" | jq -c '{status,message}'
+# Actual: 500 "relation … does not exist" (esperado: 200 con data [])
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/entities/?version=active&entities=$ID" | jq -c '{status,message}'
+# Actual: 404 entity_does_not_exists (esperado: 200 y la entidad desaparece de GET /entities/)
+```
+
+**Recomendación:**
+- Crear metadatos y tabla en una sola transacción (el DDL de PostgreSQL es transaccional), o compensar con el borrado de los metadatos si falla la creación de la tabla.
+- Responder en cuanto termine la operación, o devolver `202` con un estado consultable si debe ser asíncrona, para que el `524` no la deje a medias.
+- Que `DELETE /entities/` borre los metadatos aunque la tabla no exista (con `DROP TABLE IF EXISTS`).
+- No incluir el SQL en el `500` del listado.
+
+**Mitigación en la suite:**
+- `tests/studio/studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, y **queda suspendida contra QA Regression hasta que backend borre las 3 entidades y corrija el alta**.
+- La suite espera a que cada `POST` de alta termine (no corta la conexión) y verifica que la tabla existe antes de continuar.
+- La limpieza reconoce las entidades huérfanas (`404 entity_does_not_exists`). Si vienen de una ejecución anterior las avisa sin fallar; si las creó la ejecución actual, falla.
 
 ### Observación — información de infraestructura en el JWT (Baja)
 

@@ -1,6 +1,6 @@
 /**
  * Page Object de los controles transversales de la app autenticada: cabecera (menú de usuario,
- * logout, idioma, tema) y feedback global (toasts).
+ * logout, idioma, tema), menú lateral (navegación por categorías) y feedback global (toasts).
  *
  * Centraliza lo que antes estaba repartido entre dashboard.spec.ts (`openUserMenu`, `clickLogout`),
  * users.spec.ts (`switchLanguage`, `waitForToast`, selectores del menú) y settings.spec.ts
@@ -29,6 +29,8 @@ export const SHELL_SEL = {
   langToggle: 'a.search-toggle.nav-link:has(img)',
   langOption: (lang: Language) => `[id="public-docs.lang-${lang}"]`,
   themeToggle: 'button.theme-toggle',
+  /** Sección (categoría de menús) del menú lateral; su lista de ítems es el `ul.sub-nav` hermano. */
+  sidebarSection: 'aside.sidebar a[data-testid="open-sub-nav"]',
   toast: SEL.toast,
 } as const;
 
@@ -141,6 +143,51 @@ export class AppShell {
     await this.page.find(SHELL_SEL.logout).click();
     await waitUntil(this.page, `location.pathname === '/auth/login' && document.querySelector('button[type="submit"]')`, 15_000);
     await waitUntil(this.page, `!/^login\\./.test(document.querySelector('button[type="submit"]').innerText)`);
+  }
+
+  // ── Menú lateral ───────────────────────────────────────────────────────────────
+
+  /**
+   * Navega desde el menú lateral a `item` dentro de la sección `section` (una categoría de menús, p. ej. "QAA" ›
+   * "Test Case"). Las secciones vienen expandidas tras el login y pulsar una expandida la colapsa: solo se pulsa la
+   * sección si está colapsada. Espera a que la URL cambie al `href` del ítem.
+   *
+   * Verificado en QA Regression (2026-12-16): sección = `aside.sidebar a[data-testid="open-sub-nav"]` seguida de
+   * `ul.sub-nav` (`.show` cuando está expandida); ítems = `a.nav-link` con el nombre en `span.item-name`. Se compara
+   * con `textContent` porque el CSS capitaliza el texto visible ("qa_e2e_…" se ve "Qa_e2e_…") y el enlace incluye
+   * además la inicial de su mini-icono.
+   */
+  async goToSidebarItem(section: string, item: string, timeout = 20_000): Promise<void> {
+    const name = (e: string) => `${e}.querySelector('.item-name')?.textContent.trim()`;
+    const sec = `[...document.querySelectorAll('${SHELL_SEL.sidebarSection}')].find(a => ${name('a')} === ${JSON.stringify(section)})`;
+    await waitUntil(this.page, `!!(${sec})`, timeout).catch(async () => {
+      const sections = await evalJson<string[]>(this.page, `[...document.querySelectorAll('${SHELL_SEL.sidebarSection}')].map(a => ${name('a')})`).catch(() => []);
+      throw new Error(`El menú lateral no tiene la sección "${section}". Secciones: ${sections.join(', ')}`);
+    });
+    const sub = `(${sec})?.closest('li')?.querySelector(':scope > ul.sub-nav')`;
+    const expanded = `!!(${sub})?.classList.contains('show')`;
+    if (!(await this.page.evaluate<boolean>(expanded))) {
+      await this.clickMarked(sec, `la sección "${section}" del menú lateral`);
+      await waitUntil(this.page, expanded, 5_000);
+      await this.page.wait(400); // animación `collapse`
+    }
+    const link = `[...((${sub})?.querySelectorAll('a.nav-link') ?? [])].find(a => ${name('a')} === ${JSON.stringify(item)})`;
+    const href = await this.page.evaluate<string | null>(`(${link})?.getAttribute('href') ?? null`);
+    if (href === null) {
+      const items = await evalJson<string[]>(this.page, `[...((${sub})?.querySelectorAll('a.nav-link') ?? [])].map(a => ${name('a')})`);
+      throw new Error(`La sección "${section}" no tiene el ítem "${item}". Ítems: ${items.join(', ')}`);
+    }
+    await this.clickMarked(link, `el ítem "${item}" del menú lateral`);
+    await waitUntil(this.page, `location.pathname === ${JSON.stringify(href)}`, timeout);
+  }
+
+  /** Marca el elemento de `expression` con un atributo temporal y lo pulsa con un clic real sin obstáculos. */
+  private async clickMarked(expression: string, description: string): Promise<void> {
+    const ok = await this.page.evaluate<boolean>(`(() => {
+      document.querySelectorAll('[data-qa-shell]').forEach(e => e.removeAttribute('data-qa-shell'));
+      const el = (${expression}); if (!el) return false; el.setAttribute('data-qa-shell', '1'); return true; })()`);
+    if (!ok) throw new Error(`No se encontró ${description}`);
+    await clickUnobscured(this.page, '[data-qa-shell="1"]');
   }
 
   // ── Idioma y tema ──────────────────────────────────────────────────────────────
