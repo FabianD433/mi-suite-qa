@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar; **3 entidades pendientes de limpieza en backend**) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **3 usuarios inactivados pendientes de borrado en backend**).
+Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar y que además rompen el listado `GET /entities/` con `500 TypeError`; **3 entidades pendientes de limpieza en backend**) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **6 usuarios inactivados pendientes de borrado en backend**).
 
 ### Reproducción
 
@@ -295,6 +295,15 @@ Detectado en QA Regression el 2026-12-16 al desarrollar `tests/studio/studio.spe
      404 — Not Found Error for entity {id}: status_messages.entity_does_not_exists
      ```
    - Studio (panel de la entidad → Delete) usa el mismo endpoint, así que **no hay forma de limpiarla ni por API ni por la UI**.
+3. **Las entidades a medio crear rompen el listado de entidades completo.** Por la mañana, `GET /api/v1/entities/` respondía con normalidad e incluía las huérfanas (punto 1). A las 18:32 UTC del 2026-12-16 responde `500` en ~150 ms, sin cuelgue, y filtra un error interno de JavaScript (CWE-209, como el Grupo 2):
+   ```
+   GET /api/v1/entities/?version=active&limit=1&page=1   (sin header domain)
+   500 — {"message":"TypeError: undefined is not an object (evaluating 'n.length')","error":true}
+   ```
+   - El fallo no es de un registro concreto: aun con `limit=1`, el endpoint cae al montar la respuesta, al leer la longitud (`.length`) de una propiedad que no existe. Lo más probable es la lista de campos o de relaciones de alguna de las 3 entidades huérfanas, que no tienen tabla física.
+   - Sin el listado de entidades, todo lo que depende de él queda inutilizable en QA Regression: Studio, el menú lateral de entidades y los selectores de entidad relacionada en reportes y workflows.
+   - No hay acceso al backend para ver la traza, así que la relación con las 3 entidades es una deducción (el listado funcionaba antes de crearlas y no hubo otros cambios de esquema). Para confirmarla: borrarlas en backend y repetir la petición, que debería volver a responder `200`.
+   - Responde en ~150 ms, así que no hay señal de un bloqueo de base de datos en la lectura. Si `POST /entities/` sigue bloqueado no se puede comprobar sin crear otra entidad, y no se ha intentado.
 
 **Cuándo ocurre (observado):**
 
@@ -321,6 +330,7 @@ Detectado en QA Regression el 2026-12-16 al desarrollar `tests/studio/studio.spe
 
 **Impacto:**
 - Las entidades quedan visibles en Studio y en el selector de entidades relacionadas, pero inutilizables.
+- Además tiran el listado completo de entidades (`GET /entities/` → `500 TypeError`, punto 3 del síntoma): el defecto deja de afectar solo a las entidades huérfanas y afecta a todo el ambiente.
 - Tras una alta fallida, el usuario no puede reintentar con el mismo `objectName` ni borrar el resultado.
 - Hasta que se corrija, la suite de Studio no puede correr contra QA Regression sin acumular basura de esquema.
 
@@ -347,6 +357,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/entities/?vers
 - Responder en cuanto termine la operación, o devolver `202` con un estado consultable si debe ser asíncrona, para que el `524` no la deje a medias.
 - Que `DELETE /entities/` borre los metadatos aunque la tabla no exista (con `DROP TABLE IF EXISTS`).
 - No incluir el SQL en el `500` del listado.
+- Que `GET /entities/` tolere entidades con metadatos incompletos (omitirlas o marcarlas como dañadas) en lugar de caer con `TypeError`, y que no devuelva el texto de la excepción al cliente.
 
 **Mitigación en la suite:**
 - `tests/studio/studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, y **queda suspendida contra QA Regression hasta que backend borre las 3 entidades y corrija el alta**.
@@ -364,6 +375,7 @@ Detectado en QA Regression el 2026-12-16, tras un run de GitHub Actions en el qu
 - El borrado permanente de un usuario (`DELETE /api/v1/users-data/{id}?force=true`, el que usa la opción "Permanent Deletion" de la UI) no responde. Cloudflare corta a los **~125 s con `524`**, la misma firma que el `POST /entities/` de BUG-12.
 - A diferencia de BUG-12, aquí **no se aplica nada**: `GET /api/v1/users/{id}` sigue respondiendo `200` con el usuario activo, también varios minutos después del corte.
 - Probado a mano con 3 usuarios temporales, uno a uno: 3 × `524` y 3 × `200` al releer.
+- Se repitió en el re-run de CI de las 16:39 UTC: sus 3 usuarios temporales tampoco se pudieron borrar. En la UI (Settings › Users › Delete › Permanent Deletion) se ve el error genérico "Intentar más tarde".
 - Los usuarios no tenían dominios asignados (su dominio temporal ya estaba borrado). Los dos `qa-tenant-*` tenían 1 rol y el `qa-rbac-*` ninguno.
 - La inactivación ligera de la UI ("Safe Inactivation", `DELETE /api/v1/users-data/{id}?force=false`) sí funciona: `200` `status_messages.user_inactivated_successfully` en ~0,2 s, y el usuario queda `active: false`.
 
@@ -382,8 +394,11 @@ Detectado en QA Regression el 2026-12-16, tras un run de GitHub Actions en el qu
 | `qa-tenant-a-1797436267035@yopmail.com` | `5e106970-f7a2-47ae-84d2-6b623f5624c8` |
 | `qa-tenant-b-1797436267331@yopmail.com` | `f3b8d470-b146-48c1-b6c2-fa53b93bec9e` |
 | `qa-rbac-low-1797436578082@yopmail.com` | `3becd6bb-9bb6-4c64-aa45-7e376fc995ff` |
+| `qa-tenant-a-1797439173965@yopmail.com` | `5bc93f69-ca6c-48e5-a9b5-bdf1efa0988d` |
+| `qa-tenant-b-1797439174241@yopmail.com` | `db75056e-9881-4850-aa55-867bcf5d9cd3` |
+| `qa-rbac-low-1797439484480@yopmail.com` | `cee3b8ff-4061-41a5-93ac-49ed8ac44080` |
 
-Tras la inactivación, el tenant pasó de 8 a 5 usuarios activos.
+Tras cada inactivación (primero los 3 del run de las 15:51 UTC y después los 3 del re-run de las 16:39 UTC), el tenant volvió de 8 a 5 usuarios activos. Mientras no se corrija el defecto o se aplique la mitigación, **cada run de CI deja 3 usuarios activos más**.
 
 **Reproducción** (solo sobre un usuario temporal propio; si el defecto existe, el usuario se queda y hay que inactivarlo):
 

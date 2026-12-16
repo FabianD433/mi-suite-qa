@@ -12,8 +12,13 @@
  * REGLAS DE SEGURIDAD DE DATOS:
  *  - Solo se crean usuarios `qa-tenant-*@yopmail.com` y registros `qa_api_tenant_*` en la entidad de pruebas.
  *  - El usuario del Tenant A solo ataca recursos creados por esta ejecución.
- *  - `afterAll` (try/finally) borra los registros, borra físicamente (`force=true`) los usuarios y
- *    comprueba que QA2 quede sin residuos.
+ *  - Solo dos usuarios temporales por ejecución (uno por tenant), creados una vez en el `beforeAll` del
+ *    bloque de aislamiento y compartidos por todos sus casos.
+ *  - `afterAll` (try/finally) borra los registros y elimina los usuarios con `deleteOrInactivateUser`
+ *    (tests/support/userFixtures.ts): `force=true` con timeout de 15 s y, si falla (BUG-13), inactivación
+ *    inmediata para liberar el cupo de la licencia.
+ *  - Antes de crear usuarios se inactivan los temporales activos que hayan dejado ejecuciones anteriores
+ *    (`cleanupStaleQaUsers`), para no chocar con `max_users_reached`.
  *
  * DEFECTOS CONOCIDOS (`it.fails`): BUG-08 y BUG-09 en tests/APIs/BACKEND_BUGS_REPORT.md, y BUG-10 solo en
  * QA Regression (`itKnownBugIn`): en QA2 esos casos pasan.
@@ -22,6 +27,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { activeTargetEnv, loadEnv, requireEnv, testEntities, type TargetEnv } from '../support/env';
 import type { ApiResponse as SessionApiResponse } from '../support/session';
+import { cleanupStaleQaUsers, deleteOrInactivateUser } from '../support/userFixtures';
 import {
   LoginSuccessSchema,
   NotificationsListSchema,
@@ -179,6 +185,8 @@ async function adminRecord(id: string): Promise<{ status: number; name?: string;
 
 beforeAll(async () => {
   adminToken = await adminLogin();
+  // Libera cupos de licencia ocupados por usuarios temporales de ejecuciones anteriores (BUG-13).
+  await cleanupStaleQaUsers({ token: adminToken }).catch((e) => console.warn(`[cleanup] usuarios previos: ${(e as Error).message}`));
 });
 
 beforeEach(async () => {
@@ -197,10 +205,10 @@ afterAll(async () => {
   } finally {
     for (const id of [...tempUsers.keys()]) {
       try {
-        await request('DELETE', `/api/v1/users-data/${id}?force=true`);
-        const after = await get(`/api/v1/users/${id}`);
-        if (after.status === 404) tempUsers.delete(id);
-        else console.error(`[cleanup] usuario ${id} sigue existiendo (GET ${after.status})`);
+        // Borrado físico con timeout corto; si falla (BUG-13), inactivación: el cupo queda libre igual.
+        const r = await deleteOrInactivateUser(id, { token: adminToken });
+        if (r.outcome === 'failed') console.error(`[cleanup] usuario ${id} sigue activo (${r.detail})`);
+        else tempUsers.delete(id);
       } catch (e) {
         console.error(`[cleanup] ${id}:`, e);
       }

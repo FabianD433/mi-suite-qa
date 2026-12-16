@@ -5,8 +5,11 @@
  * La pantalla (TC1527) y el filtro por email (TC1528) son de solo lectura. La paginación (TC1526) crea
  * usuarios temporales si no hay más de 10 activos (precondición del caso) y los borra al terminar.
  * Los casos de ciclo de vida (crear, editar, inactivar/activar, borrado permanente) trabajan SOLO sobre
- * usuarios temporales `qa-users-*@yopmail.com` creados por la propia suite; `afterAll` los borra
- * físicamente (y los registros que hayan creado) aunque algún test falle, y restaura BASELINE.
+ * usuarios temporales `qa-users-*@yopmail.com` creados por la propia suite y reutilizados entre casos (el
+ * usuario de TC1523 sirve a TC1524/TC1453/TC1525/TC1452). `afterAll` borra los registros que hayan creado y
+ * elimina los usuarios con `deleteOrInactivateUser` (tests/support/userFixtures.ts): `force=true` con timeout
+ * de 15 s y, si falla (BUG-13), inactivación inmediata para liberar el cupo de la licencia. Lo hace aunque
+ * algún test falle, y restaura BASELINE. Al empezar, inactiva los temporales activos de ejecuciones anteriores.
  * TC1525 cambia el idioma de la sesión a español; se restaura BASELINE al terminar.
  *
  * Diferencias entre el CSV y qa2 (verificadas en la app):
@@ -31,7 +34,7 @@ import {
   type Browser,
   type Page,
 } from '../support/datascend';
-import { testEntities } from '../support/env';
+import { activeTargetEnv, testEntities } from '../support/env';
 import { AppShell, SHELL_SEL } from '../support/pages/AppShell';
 import { ConfirmModal } from '../support/pages/ConfirmModal';
 import { FILTER_SEL, FilterDrawer } from '../support/pages/FilterDrawer';
@@ -39,6 +42,7 @@ import { LoginPage, type LoginAttempt } from '../support/pages/LoginPage';
 import { UserFormPage, type AssignmentKind } from '../support/pages/UserFormPage';
 import { USERS_SEL as U, UsersListPage } from '../support/pages/UsersListPage';
 import { api, loggedInPage as sessionPage, navigate } from '../support/session';
+import { cleanupStaleQaUsers, deleteOrInactivateUser } from '../support/userFixtures';
 
 /** Entidad en la que los usuarios temporales crean un registro propio (Sprint en qa2; campo "name"). */
 const RECORD_ENTITY_ID = process.env.DATASCEND_USERS_RECORD_ENTITY_ID ?? testEntities().record.id;
@@ -144,21 +148,24 @@ const tempRecords: string[] = [];
 
 beforeAll(async () => {
   b = await startBrowser();
+  // Libera cupos de licencia ocupados por usuarios temporales de ejecuciones anteriores (BUG-13).
+  await cleanupStaleQaUsers({ token: await bearerOf(await adminPage()) }).catch((e) =>
+    console.warn(`[cleanup] usuarios previos: ${(e as Error).message}`),
+  );
 });
 
 afterAll(async () => {
   if (!b) return;
   try {
     const page = await adminPage();
+    const token = await bearerOf(page);
     for (const r of tempRecords) await api(page, 'DELETE', `/api/v1/entities/${RECORD_ENTITY_ID}/${r}`);
-    for (const u of tempUsers) await api(page, 'DELETE', `/api/v1/users-data/${u.id}?force=true`);
-    // Red de seguridad: usuarios temporales que no llegaron a registrarse (p. ej. un test falló a mitad).
-    for (const filter of [filterQuery('email', 'lk', 'qa-users-'), filterQuery('active', 'eq', 'false')]) {
-      const { users } = await apiUsers(page, { limit: 50, filter });
-      for (const u of users.filter((x) => x.email.startsWith('qa-users-'))) {
-        await api(page, 'DELETE', `/api/v1/users-data/${u.id}?force=true`);
-      }
-    }
+    for (const u of tempUsers) await releaseUser(token, u.id);
+    // Red de seguridad: usuarios `qa-users-*` aún activos que no llegaron a registrarse (p. ej. un test falló
+    // a mitad del alta). El prefijo es exclusivo de esta suite, así que no se exige antigüedad mínima.
+    await cleanupStaleQaUsers({ token, prefixes: ['qa-users-'], olderThanMs: 0 }).catch((e) =>
+      console.warn(`[cleanup] red de seguridad: ${(e as Error).message}`),
+    );
     await applyPreferences(page, BASELINE);
   } finally {
     await b.stop();
@@ -188,6 +195,18 @@ async function serverNow(page: Page): Promise<number> {
 }
 
 const adminPage = () => loggedInPage();
+
+/** Bearer de la sesión de una página (lo guarda la app en `localStorage.token`); no se registra en logs. */
+const bearerOf = (page: Page): Promise<string> => page.evaluate<string>(`localStorage.getItem('token') ?? ''`);
+
+/**
+ * Elimina un usuario temporal sin esperar el 524 de BUG-13: borrado físico con timeout de 15 s y, si falla,
+ * inactivación (el cupo de la licencia queda libre). Idempotente: no reintenta si ya no existe o está inactivo.
+ */
+async function releaseUser(token: string, id: string): Promise<void> {
+  const r = await deleteOrInactivateUser(id, { token }).catch((e: Error) => ({ outcome: 'failed', detail: e.message }));
+  if (r.outcome === 'failed') console.error(`[cleanup] usuario ${id} sigue activo (${r.detail})`);
+}
 
 /**
  * Abre el listado de Users y espera a la tabla. Los formularios de Users hacen `history.back()` al
@@ -578,14 +597,16 @@ describe('Settings › Users', () => {
           `precondición imposible en este ambiente: hacen falta más de ${PAGE_SIZE} usuarios (página mínima de ` +
           `"Rows per page") y el tenant alcanzó el límite de usuarios de su licencia con ${total + seeded.length}`;
         console.warn(`[users] TC1526: ${skipReason}`);
-        for (const id of seeded.splice(0)) await api(page, 'DELETE', `/api/v1/users-data/${id}?force=true`);
+        const token = await bearerOf(page);
+        for (const id of seeded.splice(0)) await releaseUser(token, id);
       }
       total = (await apiUsers(page)).total;
       list = await goToUsers(page);
     });
 
     afterAll(async () => {
-      for (const id of seeded) await api(page, 'DELETE', `/api/v1/users-data/${id}?force=true`);
+      const token = await bearerOf(page);
+      for (const id of seeded) await releaseUser(token, id);
     });
 
     it('la primera página muestra "1-N of X" con "<" deshabilitado', async () => {
@@ -931,7 +952,16 @@ describe('Settings › Users', () => {
       // Página limpia (TC1525 cambia el idioma y reactiva usuarios desde la anterior).
       beforeAll(() => freshAdmin());
 
-      it('con reasignación: el usuario se elimina y sus registros pasan al usuario seleccionado', async () => {
+      /**
+       * BUG-13 (tests/APIs/BACKEND_BUGS_REPORT.md): en QA Regression `DELETE /users-data/{id}?force=true`
+       * se cuelga y termina en 524 (~125 s) sin borrar al usuario, así que estos dos casos fallan ahí.
+       * `it.fails` solo en ese ambiente: en los demás siguen siendo guardas normales, y cuando backend lo
+       * corrija pasarán a "fallar" y avisarán de que hay que quitar la marca. El usuario que quede vivo lo
+       * libera el `afterAll` raíz con `deleteOrInactivateUser` (force=true con 15 s → force=false).
+       */
+      const itBug13 = activeTargetEnv() === 'qaregression' ? it.fails : it;
+
+      itBug13('con reasignación: el usuario se elimina y sus registros pasan al usuario seleccionado [BUG-13]', async () => {
         const user = await ensureUserA();
         if (!recordA) {
           await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
@@ -984,7 +1014,7 @@ describe('Settings › Users', () => {
         expect(await recordViewOwner(recordA!)).toBe(meLabel);
       });
 
-      it('sin reasignación: el usuario se elimina y sus registros quedan sin Owner (NULL)', async () => {
+      itBug13('sin reasignación: el usuario se elimina y sus registros quedan sin Owner (NULL) [BUG-13]', async () => {
         const { user, recordId } = await userWithRecord(admin, 'b');
 
         await showOnlyUser(admin, user.email);

@@ -11,13 +11,19 @@
  *  - El usuario de bajo privilegio solo ataca recursos creados por esta ejecución (usuario "víctima"
  *    `qa-rbac-*`), nunca datos preexistentes de QA2.
  *  - Si un ataque tiene éxito por error (2xx), lo que haya creado se borra con el cliente admin.
- *  - `afterAll` borra físicamente (`force=true`) todos los usuarios temporales en `try/finally`.
+ *  - Solo dos usuarios temporales por ejecución (`low` y `victim`), creados una vez en el `beforeAll` del
+ *    bloque RBAC y compartidos por todos sus casos.
+ *  - `afterAll` (try/finally) los elimina con `deleteOrInactivateUser` (tests/support/userFixtures.ts):
+ *    `force=true` con timeout de 15 s y, si falla (BUG-13), inactivación inmediata para liberar el cupo.
+ *  - Antes de crear usuarios se inactivan los temporales activos que hayan dejado ejecuciones anteriores
+ *    (`cleanupStaleQaUsers`), para no chocar con `max_users_reached`.
  *
  * DEFECTOS CONOCIDOS (`it.fails`): ver BUG-07 en tests/APIs/BACKEND_BUGS_REPORT.md.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadEnv, requireEnv } from '../support/env';
 import type { ApiResponse as SessionApiResponse } from '../support/session';
+import { cleanupStaleQaUsers, deleteOrInactivateUser } from '../support/userFixtures';
 
 loadEnv();
 
@@ -130,13 +136,15 @@ async function createTempUser(label: string): Promise<TempUser> {
   return user;
 }
 
-/** Borrado físico (hard delete) de un usuario temporal con el cliente admin. Idempotente. */
-async function hardDeleteUser(id: string): Promise<void> {
+/**
+ * Elimina un usuario temporal de esta ejecución: borrado físico con timeout corto o, si falla (BUG-13),
+ * inactivación. En ambos casos el cupo de la licencia queda libre. Idempotente.
+ */
+async function releaseTempUser(id: string): Promise<void> {
   if (!tempUsers.has(id)) throw new Error(`BLOQUEADO: ${id} no es un usuario temporal de esta suite`);
-  const del = await request('DELETE', `/api/v1/users-data/${id}?force=true`);
-  const after = await get(`/api/v1/users/${id}`);
-  if (after.status === 404) tempUsers.delete(id);
-  else console.error(`[cleanup] usuario ${id} sigue existiendo (DELETE ${del.status}, GET ${after.status})`);
+  const r = await deleteOrInactivateUser(id, { token: adminToken });
+  if (r.outcome === 'failed') console.error(`[cleanup] usuario ${id} sigue activo (${r.detail})`);
+  else tempUsers.delete(id);
 }
 
 /** Si un ataque de bajo privilegio creó algo por error, se registra para que afterAll lo borre. */
@@ -155,6 +163,8 @@ function trackIfCreated(kind: 'user' | 'role', res: ApiResponse, label: string, 
 
 beforeAll(async () => {
   adminToken = await adminLogin();
+  // Libera cupos de licencia ocupados por usuarios temporales de ejecuciones anteriores (BUG-13).
+  await cleanupStaleQaUsers({ token: adminToken }).catch((e) => console.warn(`[cleanup] usuarios previos: ${(e as Error).message}`));
 });
 
 beforeEach(async () => {
@@ -169,7 +179,7 @@ afterAll(async () => {
       if ([200, 204, 404].includes(r.status)) tempRoles.delete(id);
     }
   } finally {
-    for (const id of [...tempUsers.keys()]) await hardDeleteUser(id).catch((e) => console.error(`[cleanup] ${id}:`, e));
+    for (const id of [...tempUsers.keys()]) await releaseTempUser(id).catch((e) => console.error(`[cleanup] ${id}:`, e));
     if (tempUsers.size || tempRoles.size) {
       console.error(`[cleanup] Recursos temporales sin borrar: ${[...tempUsers.keys(), ...tempRoles].join(', ')}`);
     }
