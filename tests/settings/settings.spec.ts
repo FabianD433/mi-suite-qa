@@ -191,6 +191,8 @@ describe('Settings › Profile Preferences', () => {
     });
 
     afterAll(async () => {
+      // Si `loggedInPage` falló en beforeAll, `page` queda undefined: no tapar ese error con un TypeError.
+      if (!page) return;
       await applyPreferences(page, BASELINE);
     });
   });
@@ -347,6 +349,8 @@ describe('Settings › Profile Preferences', () => {
     });
 
     afterAll(async () => {
+      // Si `loggedInPage` falló en beforeAll, `page` queda undefined: no tapar ese error con un TypeError.
+      if (!page) return;
       await applyPreferences(page, BASELINE);
     });
   });
@@ -408,6 +412,8 @@ describe('Settings › Profile Preferences', () => {
     });
 
     afterAll(async () => {
+      // Si `loggedInPage` falló en beforeAll, `page` queda undefined: no tapar ese error con un TypeError.
+      if (!page) return;
       await applyPreferences(page, BASELINE);
     });
   });

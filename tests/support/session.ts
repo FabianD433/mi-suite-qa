@@ -139,9 +139,74 @@ export interface LoggedInPageOptions {
 export async function loggedInPage(b: Browser, opts: LoggedInPageOptions = {}): Promise<Page> {
   // Solo la cuenta de QA: los usuarios temporales y el "usuario nuevo" (TC1580) conservan su idioma.
   if (!opts.email) await ensureAccountLanguage('en');
-  const { page } = await newIsolatedPage(b, opts.initScript);
-  await new LoginPage(page).login(opts.email, opts.password);
-  await waitUntil(page, `location.pathname.startsWith('/dashboard') && localStorage.getItem('selectedDomain')`, 45_000);
-  await waitForStablePath(page);
-  return page;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= LOGIN_ATTEMPTS; attempt++) {
+    const { ctx, page } = await newIsolatedPage(b, opts.initScript);
+    try {
+      await new LoginPage(page).login(opts.email, opts.password);
+      await waitForDashboardWithDomain(page);
+      await waitForStablePath(page);
+      return page;
+    } catch (e) {
+      lastError = e;
+      const state = await describeSession(page);
+      console.warn(`[session] loggedInPage intento ${attempt}/${LOGIN_ATTEMPTS} falló (${String(e).slice(0, 160)}); estado: ${state}`);
+      await ctx.close().catch(() => {});
+    }
+  }
+  throw lastError;
+}
+
+const LOGIN_ATTEMPTS = 3;
+const DASHBOARD_READY = `location.pathname.startsWith('/dashboard') && localStorage.getItem('selectedDomain')`;
+
+/**
+ * Tras el login la app pasa por `/dashboard` y elige un dominio por su cuenta (el primero ACTIVO de
+ * `/users/me`, p. ej. "Manzanares Group"), lo guarda en `localStorage.selectedDomain` y redirige a
+ * `/dashboard/<id>` (~2 s en QA Regression). En corridas largas de CI esa elección puede no llegar:
+ * `/users/me` acumula los `qa_e2e_domain_*` que deja cada corrida de Domains (no se pueden borrar, solo
+ * desactivar), el backend responde lento o la app queda en `/dashboard` sin dominio. Para no agotar el
+ * timeout sin más, se espera un margen y, si no hay dominio, se elige el mismo que elegiría la app
+ * (primer dominio activo, priorizando los que no son temporales de la suite) y se recarga `/dashboard`.
+ */
+async function waitForDashboardWithDomain(page: Page): Promise<void> {
+  const ok = await waitUntil(page, DASHBOARD_READY, 25_000).then(() => true, () => false);
+  if (ok) return;
+
+  // Sin sesión no hay nada que rescatar: que el llamador reintente el login completo.
+  const hasToken = await page.evaluate<boolean>(`!!localStorage.getItem('token')`).catch(() => false);
+  if (!hasToken) throw new Error('el login no dejó token de sesión');
+
+  const domain = await pickDefaultDomain(page);
+  if (!domain) throw new Error('GET /users/me no devolvió ningún dominio activo');
+  console.warn(`[session] la app no seleccionó dominio tras el login: se fija "${domain.name}" (${domain.id})`);
+  await page.evaluate(`localStorage.setItem('selectedDomain', ${JSON.stringify(domain.id)})`);
+  await page.go(`${BASE_URL}/dashboard`);
+  await waitUntil(page, DASHBOARD_READY, 20_000);
+}
+
+interface UserDomain {
+  id: string;
+  name: string;
+  active?: boolean;
+}
+
+async function pickDefaultDomain(page: Page): Promise<UserDomain | undefined> {
+  // `api()` envía el dominio solo si existe; aquí aún no lo hay. Reintenta por BUG-05 / backend lento.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = await api<{ data?: { domains?: UserDomain[] } }>(page, 'GET', '/api/v1/users/me').catch(() => undefined);
+    const domains = (res?.status === 200 && res.json?.data?.domains) || [];
+    const active = domains.filter((d) => d.active !== false);
+    if (active.length) return active.find((d) => !d.name.startsWith('qa_e2e_')) ?? active[0];
+    await page.wait(2000);
+  }
+  return undefined;
+}
+
+async function describeSession(page: Page): Promise<string> {
+  return page
+    .evaluate<string>(
+      `JSON.stringify({ path: location.pathname, token: !!localStorage.getItem('token'), domain: localStorage.getItem('selectedDomain') })`,
+    )
+    .catch((e) => `(no legible: ${String(e).slice(0, 80)})`);
 }
