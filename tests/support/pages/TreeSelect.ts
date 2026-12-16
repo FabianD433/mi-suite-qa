@@ -32,6 +32,11 @@ export interface TreeSelectSelectOptions {
    * filtro). Por defecto `true`.
    */
   filter?: boolean;
+  /**
+   * Texto a escribir en el filtro (por defecto, la propia etiqueta). Útil cuando la etiqueta es una ruta que el
+   * filtro no encuentra entera, p. ej. "Sprint M.Title" en los campos del Report Builder, que se busca por "Title".
+   */
+  filterText?: string;
 }
 
 export class TreeSelect {
@@ -174,7 +179,7 @@ export class TreeSelect {
       await waitUntil(this.page, panelOpen);
       // La opción no está entre las renderizadas: buscarla con el filtro del panel (si lo tiene).
       if (useFilter && !(await this.page.evaluate<boolean>(optionPresent)) && (await this.hasFilter())) {
-        await this.page.find(TreeSelect.FILTER).fill(label);
+        await this.page.find(TreeSelect.FILTER).fill(opts.filterText ?? label);
       }
       await waitUntil(this.page, `${panelOpen} && ${optionPresent}`);
       // Ya seleccionada en el panel aunque el control muestre otro texto: un clic la deseleccionaría.
