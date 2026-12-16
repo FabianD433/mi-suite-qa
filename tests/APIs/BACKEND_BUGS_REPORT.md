@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay cuatro hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar; **3 entidades pendientes de limpieza en backend**).
+Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar; **3 entidades pendientes de limpieza en backend**) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **3 usuarios inactivados pendientes de borrado en backend**).
 
 ### Reproducción
 
@@ -352,6 +352,56 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/entities/?vers
 - `tests/studio/studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, y **queda suspendida contra QA Regression hasta que backend borre las 3 entidades y corrija el alta**.
 - La suite espera a que cada `POST` de alta termine (no corta la conexión) y verifica que la tabla existe antes de continuar.
 - La limpieza reconoce las entidades huérfanas (`404 entity_does_not_exists`). Si vienen de una ejecución anterior las avisa sin fallar; si las creó la ejecución actual, falla.
+
+Ver también BUG-13: el mismo timeout `524` a los ~125 s afecta al borrado permanente de usuarios.
+
+### BUG-13 — `DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario, y los restos agotan el cupo de licencia (Alta)
+
+Detectado en QA Regression el 2026-12-16, tras un run de GitHub Actions en el que `users.spec.ts` y `security-rbac-latency.api.spec.ts` fallaron con `403 status_messages.max_users_reached`.
+
+**Síntoma:**
+
+- El borrado permanente de un usuario (`DELETE /api/v1/users-data/{id}?force=true`, el que usa la opción "Permanent Deletion" de la UI) no responde. Cloudflare corta a los **~125 s con `524`**, la misma firma que el `POST /entities/` de BUG-12.
+- A diferencia de BUG-12, aquí **no se aplica nada**: `GET /api/v1/users/{id}` sigue respondiendo `200` con el usuario activo, también varios minutos después del corte.
+- Probado a mano con 3 usuarios temporales, uno a uno: 3 × `524` y 3 × `200` al releer.
+- Los usuarios no tenían dominios asignados (su dominio temporal ya estaba borrado). Los dos `qa-tenant-*` tenían 1 rol y el `qa-rbac-*` ninguno.
+- La inactivación ligera de la UI ("Safe Inactivation", `DELETE /api/v1/users-data/{id}?force=false`) sí funciona: `200` `status_messages.user_inactivated_successfully` en ~0,2 s, y el usuario queda `active: false`.
+
+**Impacto:**
+
+- Los `afterAll` de las suites borran sus usuarios temporales con `force=true`. Cuando el borrado se cuelga, los usuarios se quedan activos.
+- El tenant de QA Regression tiene un cupo de licencia muy pequeño: con 8 usuarios activos ya responde `403 max_users_reached`. Bastaron 3 restos para bloquear la creación de usuarios en `users.spec.ts`, `security-rbac-latency.api.spec.ts` y `tenant-isolation-contracts.api.spec.ts`.
+- El fallo se encadena: un run que se encuentra con el cuelgue deja restos, y los runs siguientes fallan por el cupo.
+
+**Causa probable** (sin acceso al backend; a confirmar): el borrado permanente reasigna o anula el `Owner` de los registros del usuario en todas las entidades (ver TC1452) antes de borrarlo. En este ambiente, esa operación, o la de alta de tablas de BUG-12, se bloquea en base de datos (bloqueo de tabla o transacción larga) hasta el timeout del proxy, y la transacción se revierte. Que ambos endpoints fallen igual el mismo día apunta a un bloqueo compartido en la base de datos de QA Regression.
+
+**Usuarios temporales pendientes de borrar en backend (QA Regression)** — todos de la suite, ya **inactivados** el 2026-12-16 con `force=false` para liberar el cupo:
+
+| Email | id |
+|---|---|
+| `qa-tenant-a-1797436267035@yopmail.com` | `5e106970-f7a2-47ae-84d2-6b623f5624c8` |
+| `qa-tenant-b-1797436267331@yopmail.com` | `f3b8d470-b146-48c1-b6c2-fa53b93bec9e` |
+| `qa-rbac-low-1797436578082@yopmail.com` | `3becd6bb-9bb6-4c64-aa45-7e376fc995ff` |
+
+Tras la inactivación, el tenant pasó de 8 a 5 usuarios activos.
+
+**Reproducción** (solo sobre un usuario temporal propio; si el defecto existe, el usuario se queda y hay que inactivarlo):
+
+```bash
+BASE=https://qaregression.datascend.net
+time curl -s -o /dev/null -w '%{http_code}\n' -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<idTemporal>?force=true"
+# Actual: 524 tras ~125 s (esperado: 200 en pocos segundos)
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users/<idTemporal>" | jq -c '{status, active: .data[0].active}'
+# Actual: 200 y active=true (esperado: 404)
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<idTemporal>?force=false" | jq -c '{status,message}'
+# Inactivación: 200 user_inactivated_successfully en < 1 s
+```
+
+**Recomendación:**
+- Revisar los bloqueos de la base de datos de QA Regression durante el borrado (`pg_stat_activity`, `pg_locks`). Hacer la reasignación de `Owner` por lotes o de forma asíncrona, devolviendo `202` con un estado consultable.
+- Confirmar si el cupo de licencia cuenta solo usuarios activos. Si cuenta también inactivos, la inactivación no basta y hay que borrarlos en backend.
+
+**Mitigación propuesta para la suite** (pendiente, no aplicada): en los `afterAll`, si el `DELETE ?force=true` no responde 200 o el usuario sigue existiendo, inactivarlo con `?force=false` para no consumir cupo, y avisar en el log.
 
 ### Observación — información de infraestructura en el JWT (Baja)
 
