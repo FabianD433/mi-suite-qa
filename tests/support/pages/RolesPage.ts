@@ -720,13 +720,31 @@ export class PermissionWorkspace {
     return `[...(${sectionExpr(section)}?.querySelectorAll('${ROW}') ?? [])].find(r => r.cells[0].innerText.trim() === ${JSON.stringify(row)})?.cells[${col}]?.querySelector('${PERMISSIONS_SEL.toggle}')`;
   }
 
-  /** Pulsa el toggle de un permiso (sección › fila › columna) y espera a que cambie de estado. */
+  /**
+   * Pulsa el toggle de un permiso (sección › fila › columna) y espera a que cambie de estado.
+   *
+   * Reintenta el clic una vez si el estado no cambió (patrón de `clickUntil` en reportDom.ts). En CI (TC1503) el
+   * toggle no llegó a cambiar en 15 s, probablemente por un clic perdido durante un re-render o por la recarga de
+   * permisos posterior a un guardado. Antes del segundo clic se espera a que la matriz se estabilice y se vuelve a
+   * leer el estado, para no deshacer un primer clic que llegó tarde.
+   */
   async togglePermission(section: string, row: string, action: PermissionAction): Promise<boolean> {
-    const before = await this.isChecked(section, row, action);
-    await clickElement(this.page, this.toggleExpr(section, row, action), `el toggle ${section} › ${row} › ${action}`);
-    await waitUntil(this.page, `(${this.toggleExpr(section, row, action)})?.checked === ${!before}`);
+    const description = `el toggle ${section} › ${row} › ${action}`;
+    const target = !(await this.isChecked(section, row, action));
+    const done = `(${this.toggleExpr(section, row, action)})?.checked === ${target}`;
+    for (let attempt = 1; ; attempt++) {
+      await clickElement(this.page, this.toggleExpr(section, row, action), description);
+      const ok = await waitUntil(this.page, done, 7_500).then(
+        () => true,
+        () => false,
+      );
+      if (!ok) await this.settle();
+      if (ok || (await this.isChecked(section, row, action)) === target) break;
+      if (attempt >= 2) throw new Error(`${description}: el clic no surtió efecto tras ${attempt} intentos (sigue en ${!target})`);
+      console.warn(`[roles] ${description} no cambió tras el clic; se reintenta`);
+    }
     await this.settle();
-    return !before;
+    return target;
   }
 
   async isChecked(section: string, row: string, action: PermissionAction): Promise<boolean> {
