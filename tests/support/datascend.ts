@@ -369,30 +369,102 @@ export async function readServerPreferences(page: Page): Promise<Preferences> {
   return prefs;
 }
 
-/** Abre el selector de zona horaria y devuelve las opciones visibles tras filtrar. */
+/**
+ * Espera a que el formulario de perfil deje de re-renderizarse: la misma firma (número de nodos, label de zona
+ * horaria e idioma) en 2 lecturas seguidas separadas 300 ms, como `settle()` de RolesPage. El TreeSelect de PrimeReact
+ * cierra su panel al re-renderizarse, y tras `openProfile()` el perfil puede seguir cargando (más en CI).
+ */
+async function waitForStableProfile(page: Page, timeout = 10_000): Promise<void> {
+  const signature = `document.querySelectorAll('*').length + '|' + (document.querySelector('${SEL.tzLabel}')?.innerText ?? '') + '|' + (document.querySelector('${SEL.language}')?.value ?? '')`;
+  const end = Date.now() + timeout;
+  let last = '';
+  let stable = 0;
+  while (Date.now() < end) {
+    const now = await page.evaluate<string>(signature).catch(() => '');
+    stable = now && now === last ? stable + 1 : 0;
+    if (stable >= 2) return;
+    last = now;
+    await page.wait(300);
+  }
+}
+
+const TZ_PANEL = `document.querySelector('${SEL.tzFilter}')?.closest('.p-treeselect-panel')`;
+const TZ_ATTEMPTS = 4;
+
+/**
+ * Coloca el trigger del selector a 200 px del borde superior de la ventana, sin animación (el `html` tiene
+ * `scroll-behavior: smooth`). Medido en QA Regression el 2026-12-17 con viewport de 900 px de alto: si el trigger
+ * queda a media altura (donde lo deja el centrado previo al clic de Vibium), el panel no cabe ni arriba ni abajo;
+ * al enfocar el filtro la página se desplaza unos 9 px y PrimeReact cierra el panel por el scroll. Pasa también
+ * con un clic DOM nativo. Con el trigger arriba, el panel abre hacia abajo, cabe y no se cierra.
+ */
+async function placeTimeZoneTrigger(page: Page): Promise<void> {
+  await page.evaluate(
+    `(() => { const el = document.querySelector('${SEL.tzTrigger}'); if (el) window.scrollTo({ top: scrollY + el.getBoundingClientRect().top - 200, behavior: 'instant' }); })()`,
+  );
+  await page.wait(200);
+}
+
+/**
+ * Abre el selector de zona horaria y devuelve las opciones visibles tras filtrar.
+ *
+ * El panel puede cerrarse solo si el perfil se re-renderiza (en CI se agotaron los 3 intentos de la versión
+ * anterior: "El panel de zonas horarias se cerró al filtrar"). Por eso:
+ *  - antes de abrir, espera a que el formulario esté estable y coloca el trigger en la parte alta de la ventana
+ *    (`placeTimeZoneTrigger`: a media altura el panel se cierra solo);
+ *  - tras abrir, espera a que el panel tenga opciones antes de escribir o vaciar el filtro;
+ *  - al reintentar, espera a que el panel termine de cerrarse (el filtro sigue en el DOM durante la animación)
+ *    antes de decidir si reabrir.
+ * Hasta TZ_ATTEMPTS intentos, con aviso `[settings]` en cada reintento y un error con diagnóstico al agotarlos.
+ */
 export async function searchTimeZones(page: Page, query: string): Promise<string[]> {
+  let lastState = '';
   for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) {
+      // Que termine de cerrarse el panel (si se está cerrando) antes de decidir si hay que reabrirlo.
+      await waitUntil(page, `!document.querySelector('${SEL.tzFilter}')`, 3_000).catch(() => undefined);
+    }
     const open = await page.evaluate<boolean>(`!!document.querySelector('${SEL.tzFilter}')`);
     if (!open) {
+      await waitForStableProfile(page);
+      await placeTimeZoneTrigger(page);
       await page.find(SEL.tzTrigger).click();
       await waitUntil(page, `document.querySelector('${SEL.tzFilter}')`);
     }
-    if (query) {
-      await page.find(SEL.tzFilter).fill(query);
-    } else {
-      await page.find(SEL.tzFilter).clear();
+    const ready = await waitUntil(page, `${TZ_PANEL}?.querySelector('li[role=treeitem]')`, 5_000).then(
+      () => true,
+      () => false,
+    );
+    if (ready) {
+      if (query) {
+        await page.find(SEL.tzFilter).fill(query);
+      } else {
+        await page.find(SEL.tzFilter).clear();
+      }
+      await page.wait(600);
+      // null = el panel se cerró (re-render); se reabre y se reintenta.
+      const items = await evalJson<string[] | null>(
+        page,
+        `(() => {
+          const panel = ${TZ_PANEL};
+          return panel ? [...panel.querySelectorAll('li[role=treeitem]')].map(li => li.getAttribute('aria-label')).filter(Boolean) : null;
+        })()`,
+      );
+      if (items) return items;
     }
-    await page.wait(600);
-    // null = el panel se cerró (re-render); se reabre y se reintenta.
-    const items = await evalJson<string[] | null>(
+    lastState = await evalJson<string>(
       page,
       `(() => {
-        const panel = document.querySelector('${SEL.tzFilter}')?.closest('.p-treeselect-panel');
-        return panel ? [...panel.querySelectorAll('li[role=treeitem]')].map(li => li.getAttribute('aria-label')).filter(Boolean) : null;
+        const panel = ${TZ_PANEL};
+        return 'panel ' + (panel ? 'abierto con ' + panel.querySelectorAll('li[role=treeitem]').length + ' opciones' : 'cerrado')
+          + ', label "' + (document.querySelector('${SEL.tzLabel}')?.innerText ?? '(sin label)') + '"';
       })()`,
-    );
-    if (items) return items;
-    if (attempt >= 3) throw new Error('El panel de zonas horarias se cerró al filtrar');
+    ).catch((e: Error) => `estado no legible (${e.message.slice(0, 80)})`);
+    const why = ready ? 'el panel se cerró al filtrar' : 'el panel no mostró opciones en 5 s';
+    if (attempt >= TZ_ATTEMPTS) {
+      throw new Error(`El panel de zonas horarias falló tras ${attempt} intentos al filtrar por "${query}": ${why}; ${lastState}`);
+    }
+    console.warn(`[settings] zona horaria, intento ${attempt}/${TZ_ATTEMPTS} filtrando por "${query}": ${why} (${lastState}); se reintenta`);
   }
 }
 
