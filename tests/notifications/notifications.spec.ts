@@ -157,15 +157,34 @@ afterAll(async () => {
   await b?.stop();
 });
 
-/** Página aislada, con sesión iniciada y en el dashboard de bienvenida. */
+/** Timeout de WebDriver BiDi al navegar (Vibium), visto de forma puntual en CI: se reintenta con un contexto nuevo. */
+const NAVIGATE_TIMEOUT = /timeout waiting for response to browsingContext\.navigate/i;
+const ON_DASHBOARD_ATTEMPTS = 3;
+
+/**
+ * Página aislada, con sesión iniciada y en el dashboard de bienvenida. Si una navegación (login inicial, login o
+ * /dashboard/welcome) se queda sin respuesta de BiDi, cierra ese contexto y reintenta desde cero, hasta 3 veces.
+ * Cualquier otro error se propaga enseguida.
+ */
 async function onDashboard(opts: { extraInit?: string; email?: string; password?: string } = {}): Promise<Page> {
-  const { page } = await newIsolatedPage(b, TRACK_MUTATIONS(!DESTRUCTIVE) + (opts.extraInit ?? ''));
-  await new LoginPage(page).login(opts.email, opts.password);
-  await page.go(`${BASE_URL}/dashboard/welcome`);
-  await waitUntil(page, `document.querySelector('${N.bell}') && localStorage.getItem('selectedDomain')`);
-  // El sidebar se anima y desplaza la cabecera al cargar: esperar a que la campana deje de moverse.
-  await new AppShell(page).waitForStableHeader();
-  return page;
+  for (let attempt = 1; ; attempt++) {
+    let ctx: Awaited<ReturnType<typeof newIsolatedPage>>['ctx'] | undefined;
+    try {
+      const isolated = await newIsolatedPage(b, TRACK_MUTATIONS(!DESTRUCTIVE) + (opts.extraInit ?? ''));
+      ctx = isolated.ctx;
+      const { page } = isolated;
+      await new LoginPage(page).login(opts.email, opts.password);
+      await page.go(`${BASE_URL}/dashboard/welcome`);
+      await waitUntil(page, `document.querySelector('${N.bell}') && localStorage.getItem('selectedDomain')`);
+      // El sidebar se anima y desplaza la cabecera al cargar: esperar a que la campana deje de moverse.
+      await new AppShell(page).waitForStableHeader();
+      return page;
+    } catch (e) {
+      if (attempt >= ON_DASHBOARD_ATTEMPTS || !NAVIGATE_TIMEOUT.test((e as Error).message)) throw e;
+      console.warn(`[notifications] onDashboard intento ${attempt}/${ON_DASHBOARD_ATTEMPTS}: ${(e as Error).message}; reintentando`);
+      await ctx?.close().catch(() => {});
+    }
+  }
 }
 
 async function apiNotifications(page: Page, limit = 20): Promise<ApiNotification[]> {

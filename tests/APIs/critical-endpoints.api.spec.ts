@@ -374,9 +374,9 @@ describe('P0 · Autenticación (POST /users/login, /refresh, /logout)', () => {
     expectControlledError(res, [401]);
   });
 
-  // BUG-02c (grupo 2, TypeError sin Auth Guard): el handler de refresh desreferencia la sesión
-  // sin validar el token y responde 500 `TypeError … evaluating 's.loginInfo'`. Ver BACKEND_BUGS_REPORT.md.
-  it.fails('refresh con un token malformado → 401', async () => {
+  // Regresión de BUG-02c (grupo 2, corregido el 2026-12-17 en QA Regression): antes el handler de refresh
+  // desreferenciaba la sesión sin validar el token y respondía 500 `TypeError … evaluating 's.loginInfo'`.
+  it('refresh con un token malformado → 401', async () => {
     const res = await post('/api/v1/users/refresh', undefined, { token: 'not.a.valid-token' });
     expectControlledError(res, [401]);
   });
@@ -575,10 +575,10 @@ const PROTECTED_GETS = [
   '/api/v1/entities/?version=active',
 ];
 
-/** BUG-02a/02b (grupo 2): sin Auth Guard, el handler lanza TypeError → 500 en vez de 401. */
+/** Regresión de BUG-02a/02b (grupo 2, corregidos el 2026-12-17 en QA Regression): antes, sin Auth Guard, el handler lanzaba TypeError → 500 en vez de 401. */
 const PROTECTED_GETS_BUG_TYPEERROR_500 = ['/api/v1/users/me', '/api/v1/users/profile'];
 
-/** BUG-04b (grupo 4): responde 400 "User authentication required." en vez de 401. */
+/** Regresión de BUG-04b (grupo 4, corregido el 2026-12-17 en QA Regression): antes respondía 400 "User authentication required." en vez de 401. */
 const PROTECTED_GETS_BUG_400 = ['/api/v1/users/profile/api-keys'];
 
 const NO_AUTH_VARIANTS: [label: string, token: string | null][] = [
@@ -586,11 +586,17 @@ const NO_AUTH_VARIANTS: [label: string, token: string | null][] = [
   ['con Bearer malformado', 'invalid.token.value'],
 ];
 
-/** Aserción común: el request no autenticado se rechaza sin datos ni error interno. */
+/**
+ * Aserción común: el request no autenticado se rechaza sin datos ni error interno. "Sin datos" admite que
+ * `data` falte o venga vacío: desde 2026-12-17 el Auth Guard de QA Regression responde `401` con `data: []`
+ * ante un Bearer malformado. Cualquier otro valor de `data` (un array con elementos, un objeto) es una fuga.
+ */
 async function expectRejectedWithoutData(path: string, token: string | null): Promise<void> {
   const res = await get(path, { token });
   expectControlledError(res, [401, 403]);
-  expect(res.json?.data ?? null, 'no debe devolver datos').toBeFalsy();
+  const data = res.json?.data;
+  const empty = !data || (Array.isArray(data) && data.length === 0);
+  expect(empty, `no debe devolver datos (data: ${JSON.stringify(data)?.slice(0, 120)})`).toBe(true);
 }
 
 describe('P0 · Requests sin token son rechazados', () => {
@@ -599,14 +605,14 @@ describe('P0 · Requests sin token son rechazados', () => {
       await expectRejectedWithoutData(path, token);
     });
 
-    // BUG-02a (/users/me) y BUG-02b (/users/profile), grupo 2: 500 `TypeError: undefined is not an
-    // object (evaluating 'r.id' | 'e.user.id')`. El handler lee req.user sin Auth Guard previo.
-    it.fails.each(PROTECTED_GETS_BUG_TYPEERROR_500)('GET %s → 401/403 sin datos', async (path) => {
+    // Regresión de BUG-02a (/users/me) y BUG-02b (/users/profile): antes 500 `TypeError: undefined is not an
+    // object (evaluating 'r.id' | 'e.user.id')` porque el handler leía req.user sin Auth Guard previo.
+    it.each(PROTECTED_GETS_BUG_TYPEERROR_500)('GET %s → 401/403 sin datos', async (path) => {
       await expectRejectedWithoutData(path, token);
     });
 
-    // BUG-04b (grupo 4): 400 "User authentication required." en lugar de 401.
-    it.fails.each(PROTECTED_GETS_BUG_400)('GET %s → 401/403 sin datos', async (path) => {
+    // Regresión de BUG-04b: antes 400 "User authentication required." en lugar de 401.
+    it.each(PROTECTED_GETS_BUG_400)('GET %s → 401/403 sin datos', async (path) => {
       await expectRejectedWithoutData(path, token);
     });
   });
@@ -618,8 +624,9 @@ describe('P0 · Requests sin token son rechazados', () => {
     expect(res.status).toBe(401);
   });
 
-  // BUG-04c (grupo 4): QA2 responde 204 No Content a un logout sin credenciales; la spec documenta 401.
-  it.fails('POST /users/logout sin token → 401 (spec)', async () => {
+  // Regresión de BUG-04c (grupo 4, corregido el 2026-12-17 en QA Regression): antes respondía 204 No Content
+  // a un logout sin credenciales; la spec documenta 401.
+  it('POST /users/logout sin token → 401 (spec)', async () => {
     const res = await post('/api/v1/users/logout', undefined, { token: null });
     expectControlledError(res, [401]);
   });
@@ -706,29 +713,30 @@ describe('P0 · Validación de datos inválidos', () => {
     expectControlledError(res, [400]);
   });
 
-  // BUG-01a (grupo 1, SQL expuesto): `limit`/`page` llegan sin validar a Knex/PostgreSQL → 500 con
+  // Regresiones de BUG-01a a BUG-01d (grupo 1, SQL expuesto; corregidos el 2026-12-17 en QA Regression).
+  // BUG-01a: `limit`/`page` llegaban sin validar a Knex/PostgreSQL → 500 con
   // `select "dasec"."role".* … LIMIT must not be negative` en el `message`.
-  it.fails('GET /roles con limit negativo / page 0 → 400 (sin error SQL)', async () => {
+  it('GET /roles con limit negativo / page 0 → 400 (sin error SQL)', async () => {
     const res = await get('/api/v1/roles/?limit=-1&page=0');
     expectControlledError(res, [400, 422]);
   });
 
-  // BUG-01b (grupo 1): `key` se interpola como identificador de columna sin lista blanca → 500 con
+  // BUG-01b: `key` se interpolaba como identificador de columna sin lista blanca → 500 con
   // `select count(*) … from "dasec"."user" where ("<key>" = $1) … column does not exist`.
-  it.fails('GET /users con columna de filtro inexistente → 400 (sin error SQL)', async () => {
+  it('GET /users con columna de filtro inexistente → 400 (sin error SQL)', async () => {
     const res = await get(`/api/v1/users/?limit=1&page=1&${filterQs(`${PREFIX}nonexistent_col`, 'eq', 'x')}`);
     expectControlledError(res, [400, 422]);
   });
 
-  // BUG-01c (grupo 1): el id de ruta no se valida como UUID → 500 con
+  // BUG-01c: el id de ruta no se validaba como UUID → 500 con
   // `select TRUE from "dasec"."user" where "id" = $1 … invalid input syntax for type uuid`.
-  it.fails('GET /users/{id} con id no-UUID → 400/404 (sin error SQL)', async () => {
+  it('GET /users/{id} con id no-UUID → 400/404 (sin error SQL)', async () => {
     const res = await get('/api/v1/users/not-a-uuid');
     expectControlledError(res, [400, 404]);
   });
 
-  // BUG-01d (grupo 1): ídem en workflow → 500 con `select * from "dasec"."workflow" where "id" = $1 …`.
-  it.fails('GET /workflow/{id} con id no-UUID → 400/404 (sin error SQL)', async () => {
+  // BUG-01d: ídem en workflow → 500 con `select * from "dasec"."workflow" where "id" = $1 …`.
+  it('GET /workflow/{id} con id no-UUID → 400/404 (sin error SQL)', async () => {
     const res = await get('/api/v1/workflow/not-a-uuid');
     expectControlledError(res, [400, 404]);
   });

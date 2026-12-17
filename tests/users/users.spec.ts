@@ -10,6 +10,10 @@
  * elimina los usuarios con `deleteOrInactivateUser` (tests/support/userFixtures.ts): `force=true` con timeout
  * de 15 s y, si falla (BUG-13), inactivación inmediata para liberar el cupo de la licencia. Lo hace aunque
  * algún test falle, y restaura BASELINE. Al empezar, inactiva los temporales activos de ejecuciones anteriores.
+ * El rol que se asigna a los usuarios temporales es un rol temporal no administrador `qa_e2e_role_users_<ts>`
+ * (Create + Get Own sobre la entidad de registros), creado en el `beforeAll` raíz y borrado en el `afterAll`.
+ * No se usa "Administrator": el tenant de QA Regression tiene un tope de administradores y asignarlo responde
+ * `403 status_messages.max_admin_users_reached` (verificado el 2026-12-17).
  * TC1525 cambia el idioma de la sesión a español; se restaura BASELINE al terminar.
  *
  * Diferencias entre el CSV y qa2 (verificadas en la app):
@@ -34,7 +38,7 @@ import {
   type Browser,
   type Page,
 } from '../support/datascend';
-import { activeTargetEnv, testEntities } from '../support/env';
+import { testEntities } from '../support/env';
 import { AppShell, SHELL_SEL } from '../support/pages/AppShell';
 import { ConfirmModal } from '../support/pages/ConfirmModal';
 import { FILTER_SEL, FilterDrawer } from '../support/pages/FilterDrawer';
@@ -48,10 +52,20 @@ import { cleanupStaleQaUsers, deleteOrInactivateUser } from '../support/userFixt
 const RECORD_ENTITY_ID = process.env.DATASCEND_USERS_RECORD_ENTITY_ID ?? testEntities().record.id;
 const RECORD_ENTITY_FIELD = process.env.DATASCEND_USERS_RECORD_ENTITY_FIELD ?? testEntities().record.textField;
 /**
- * Rol y dominio que se asignan a los usuarios temporales para que puedan crear registros. El dominio
- * depende del ambiente: ver `tempDomain()`.
+ * Rol que se asigna a los usuarios temporales para que puedan crear registros: rol temporal no administrador
+ * creado en el `beforeAll` raíz (ver `createTempRole`). El dominio depende del ambiente: ver `tempDomain()`.
  */
-const TEMP_ROLE = 'Administrator';
+const TEMP_ROLE_PREFIX = 'qa_e2e_role_users_';
+const TEMP_ROLE = `${TEMP_ROLE_PREFIX}${Date.now()}`;
+/**
+ * Permisos mínimos de TEMP_ROLE: crear y leer sus registros en la entidad de registros (`createOwnRecord`) y leer
+ * sus notificaciones (TC1453; sin él, `GET /notifications` responde 403 "You don't have access to this entity:
+ * [Notification]"). `RECORD_ENTITY` se resuelve al `objectName` de RECORD_ENTITY_ID.
+ */
+const TEMP_ROLE_PERMISSIONS: { object: 'RECORD_ENTITY' | 'notification'; actions: string[] }[] = [
+  { object: 'RECORD_ENTITY', actions: ['Create', 'Get Own'] },
+  { object: 'notification', actions: ['Get Own'] },
+];
 const PAGE_SIZE = 10;
 
 /** Textos de /locales/{en,es}/translation.json → users.* */
@@ -95,6 +109,8 @@ interface Req {
   method: string;
   url: string;
   status: number;
+  /** Primeros 300 caracteres del body, solo en respuestas con error (status >= 400). */
+  resp?: string;
 }
 interface TempUser {
   id: string;
@@ -105,8 +121,8 @@ interface TempUser {
 }
 
 /**
- * Registra las peticiones a /api/ (XHR y fetch) con su status y todos los toasts que se muestran,
- * aunque se cierren solos antes de que el test los lea.
+ * Registra las peticiones a /api/ (XHR y fetch) con su status (y el body si es un error) y todos los toasts que se
+ * muestran, aunque se cierren solos antes de que el test los lea.
  */
 const TRACK = `(() => {
   if (window.__usersTrack) return;
@@ -120,7 +136,10 @@ const TRACK = `(() => {
     if (!skip(this.__u)) {
       const rec = { method: this.__m, url: this.__u.replace(location.origin, ''), status: 0 };
       window.__reqs.push(rec);
-      this.addEventListener('loadend', () => { rec.status = this.status; });
+      this.addEventListener('loadend', () => {
+        if (this.status >= 400) try { rec.resp = String(this.responseText ?? '').slice(0, 300); } catch {}
+        rec.status = this.status;
+      });
     }
     return send.call(this, body);
   };
@@ -131,6 +150,7 @@ const TRACK = `(() => {
     const rec = { method: String(init.method || input?.method || 'GET').toUpperCase(), url: url.replace(location.origin, ''), status: 0 };
     window.__reqs.push(rec);
     const r = await f(input, init);
+    if (r.status >= 400) rec.resp = (await r.clone().text().catch(() => '')).slice(0, 300);
     rec.status = r.status;
     return r;
   };
@@ -145,13 +165,17 @@ const TRACK = `(() => {
 let b: Browser;
 const tempUsers: TempUser[] = [];
 const tempRecords: string[] = [];
+let tempRoleId: string | undefined;
 
 beforeAll(async () => {
   b = await startBrowser();
   // Libera cupos de licencia ocupados por usuarios temporales de ejecuciones anteriores (BUG-13).
-  await cleanupStaleQaUsers({ token: await bearerOf(await adminPage()) }).catch((e) =>
+  const page = await adminPage();
+  await cleanupStaleQaUsers({ token: await bearerOf(page) }).catch((e) =>
     console.warn(`[cleanup] usuarios previos: ${(e as Error).message}`),
   );
+  await deleteStaleTempRoles(page);
+  tempRoleId = await createTempRole(page);
 });
 
 afterAll(async () => {
@@ -166,6 +190,10 @@ afterAll(async () => {
     await cleanupStaleQaUsers({ token, prefixes: ['qa-users-'], olderThanMs: 0 }).catch((e) =>
       console.warn(`[cleanup] red de seguridad: ${(e as Error).message}`),
     );
+    if (tempRoleId) {
+      await unassignTempRole(page, tempRoleId);
+      await deleteTempRole(page, tempRoleId, TEMP_ROLE);
+    }
     await applyPreferences(page, BASELINE);
   } finally {
     await b.stop();
@@ -179,6 +207,69 @@ afterAll(async () => {
 /** Página aislada con sesión iniciada, dominio seleccionado y registro de peticiones/toasts (TRACK). */
 const loggedInPage = (email?: string, password?: string): Promise<Page> =>
   sessionPage(b, { email, password, initScript: TRACK });
+
+/**
+ * Crea TEMP_ROLE (no administrador) y le concede TEMP_ROLE_PERMISSIONS con
+ * `POST /api/v1/data-studio/{roleId}/permission` (el mismo que usa tests/roles/roles.spec.ts), que solo toca los
+ * permisos de ese rol. Devuelve su id.
+ */
+async function createTempRole(page: Page): Promise<string> {
+  const r = await api<{ data: { id: string }[] }>(page, 'POST', '/api/v1/roles/', {
+    item: TEMP_ROLE,
+    description: 'QA E2E temporary role (users)',
+    dashboardCustomQuery: '',
+  });
+  expect(r.status, `creación del rol temporal ${TEMP_ROLE}`).toBe(201);
+  const roleId = r.json.data[0].id;
+
+  const [entities, actions, objects] = await Promise.all([
+    api<{ data: { id: string; objectName: string }[] }>(page, 'GET', '/api/v1/entities/?version=active'),
+    api<{ data: { id: string; item: string }[] }>(page, 'GET', '/api/v1/roles/actions'),
+    api<{ data: { id: string; item: string }[] }>(page, 'GET', '/api/v1/roles/objects'),
+  ]);
+  const recordObject = entities.json?.data?.find((e) => e.id === RECORD_ENTITY_ID)?.objectName;
+  const permissions = TEMP_ROLE_PERMISSIONS.flatMap(({ object, actions: names }) => {
+    const item = object === 'RECORD_ENTITY' ? recordObject : object;
+    const objectId = objects.json?.data?.find((o) => o.item === item)?.id;
+    expect(objectId, `objeto de permisos "${item}"`).toBeDefined();
+    return names.map((action) => {
+      const actionId = actions.json?.data?.find((a) => a.item === action)?.id;
+      expect(actionId, `acción de permisos "${action}"`).toBeDefined();
+      return { actionId, objectId, active: true, allowed: true };
+    });
+  });
+  const p = await api(page, 'POST', `/api/v1/data-studio/${roleId}/permission`, { permissions });
+  expect(p.status, `permisos de ${TEMP_ROLE}`).toBe(200);
+  return roleId;
+}
+
+/** Borra un rol temporal de esta suite (nunca uno sin el prefijo). 404 = ya no existía; otro error solo avisa. */
+async function deleteTempRole(page: Page, id: string, name: string): Promise<void> {
+  if (!name.startsWith(TEMP_ROLE_PREFIX)) throw new Error(`Se intentó borrar un rol que no es temporal: ${name}`);
+  const r = await api(page, 'DELETE', `/api/v1/roles/${id}`);
+  if (r.status !== 204 && r.status !== 200 && r.status !== 404) console.warn(`[cleanup] rol ${name}: DELETE → ${r.status}`);
+}
+
+/**
+ * Quita el rol temporal a los usuarios que aún lo tengan (p. ej. uno que quedó inactivo porque un caso falló a
+ * mitad): el backend no borra un rol con usuarios (`403 "Cannot delete a role with user assigned."`).
+ */
+async function unassignTempRole(page: Page, roleId: string): Promise<void> {
+  const r = await api<{ data: { id: string; email: string }[] }>(page, 'GET', `/api/v1/roles/${roleId}/users?page=1&limit=100`);
+  for (const u of r.json?.data ?? []) {
+    const d = await api(page, 'DELETE', `/api/v1/roles/${roleId}/users/${u.id}`);
+    if (d.status >= 300) console.warn(`[cleanup] quitar ${TEMP_ROLE} a ${u.email}: DELETE → ${d.status}`);
+  }
+}
+
+/** Red de seguridad: roles `qa_e2e_role_users_*` que quedaron de ejecuciones anteriores. */
+async function deleteStaleTempRoles(page: Page): Promise<void> {
+  const r = await api<{ data: { id: string; item: string }[] }>(page, 'GET', '/api/v1/roles/?page=1&limit=100');
+  for (const role of (r.json?.data ?? []).filter((x) => x.item.startsWith(TEMP_ROLE_PREFIX))) {
+    await unassignTempRole(page, role.id);
+    await deleteTempRole(page, role.id, role.item);
+  }
+}
 
 /**
  * Hora actual según el servidor de QA2 (cabecera `Date`, resolución de 1 s). Se usa para comparar con
@@ -296,9 +387,23 @@ async function applyFilter(
 }
 
 /** Lista de usuarios inactivos (filtro Active = No aplicado desde el drawer). */
-async function goToInactiveUsers(page: Page): Promise<UsersListPage> {
+/**
+ * Lista de usuarios inactivos. Con `email`, intenta acotarla también a ese usuario: con muchos inactivos
+ * acumulados (QA Regression, 2026-12-17: 17) el usuario del test cae en la página 2. El drawer de filtros
+ * configura una condición cada vez; si al aplicar la segunda no quedan ambos filtros activos, vuelve a
+ * `Active = false` y muestra el máximo de filas por página.
+ */
+async function goToInactiveUsers(page: Page, email?: string): Promise<UsersListPage> {
   const list = await goToUsers(page);
   await applyFilter(page, { field: 'Active', value: 'false' });
+  if (!email) return list;
+  await applyFilter(page, { field: 'Email', operator: 'Equals to', name: 'email', value: email });
+  const active = await new FilterDrawer(page).getActiveFilters();
+  if (/Active/i.test(active) && active.includes(email)) return list;
+  console.warn(`[users] el filtro de Email reemplazó al de Active ("${active.replace(/\s+/g, ' ')}"); se usa Active = false + máximo de filas`);
+  await goToUsers(page);
+  await applyFilter(page, { field: 'Active', value: 'false' });
+  await list.showMaxRows();
   return list;
 }
 
@@ -310,6 +415,17 @@ async function showOnlyUser(page: Page, email: string): Promise<UsersListPage> {
 }
 
 let tempDomainName: string | undefined;
+let tempDomainIdCache: string | undefined;
+
+/** Id del dominio de `tempDomain()` (por nombre, en `GET /api/v1/domains`). */
+async function tempDomainId(page: Page): Promise<string> {
+  if (tempDomainIdCache) return tempDomainIdCache;
+  const name = await tempDomain(page);
+  const r = await api<{ data: { id: string; name: string }[] }>(page, 'GET', '/api/v1/domains');
+  const id = r.json?.data?.find((d) => d.name === name)?.id;
+  expect(id, `id del dominio ${name}`).toBeDefined();
+  return (tempDomainIdCache = id!);
+}
 
 /**
  * Dominio que se asigna a los usuarios temporales: `DATASCEND_USERS_DOMAIN`, el del ambiente
@@ -336,6 +452,8 @@ const MAX_USERS_TOAST = /Maximum number of users reached|número máximo de usua
 /**
  * Asigna o quita un rol/dominio desde la pestaña Roles/Domains de la edición (la abre desde el
  * listado si hace falta) y devuelve la petición que guardó el cambio ('NONE' si ya estaba así).
+ * Si la petición responde con error (p. ej. 403 `status_messages.max_admin_users_reached`) falla enseguida con
+ * su método, URL, status y body, en lugar de esperar a que el checkbox cambie.
  */
 async function setRoleOrDomain(
   page: Page,
@@ -354,8 +472,13 @@ async function setRoleOrDomain(
   await page.evaluate('window.__reqs = []');
   await form.toggleAssignment(item!);
   await waitUntil(page, `(window.__reqs ?? []).some(r => r.method !== 'GET' && r.url.includes('${itemId}') && r.status > 0)`);
-  await form.waitForAssignment(item!, on);
-  return { ...(await reqs(page)).find((r) => r.method !== 'GET' && r.url.includes(itemId))!, itemId };
+  const req = (await reqs(page)).find((r) => r.method !== 'GET' && r.url.includes(itemId))!;
+  const detail = `${req.method} ${req.url} → ${req.status}${req.resp ? `: ${req.resp}` : ''}`;
+  if (req.status >= 300) throw new Error(`${on ? 'Asignar' : 'Quitar'} ${kind} "${name}" falló: ${detail}`);
+  await form.waitForAssignment(item!, on).catch((e: Error) => {
+    throw new Error(`${e.message} (la petición respondió ${detail})`);
+  });
+  return { ...req, itemId };
 }
 
 /** Ids de roles o dominios asignados según la API (acepta lista de ids o de objetos). */
@@ -422,8 +545,15 @@ async function createOwnRecord(user: TempUser): Promise<string> {
   return rec.id;
 }
 
+/**
+ * Owner del registro leído como admin con el `domain` explícito de `tempDomain()` (donde lo crean los usuarios
+ * temporales): la página del admin puede tener seleccionado otro de sus dominios, y entonces el registro responde
+ * 404 (o 403 "Domain is inactive"), aunque exista (verificado en QA Regression el 2026-12-17).
+ */
 async function recordOwner(page: Page, recordId: string): Promise<string | null> {
-  const r = await api<{ data: { owner: string | null }[] }>(page, 'GET', `/api/v1/entities/${RECORD_ENTITY_ID}/${recordId}`);
+  const r = await api<{ data: { owner: string | null }[] }>(page, 'GET', `/api/v1/entities/${RECORD_ENTITY_ID}/${recordId}`, undefined, {
+    domain: await tempDomainId(page),
+  });
   expect(r.status).toBe(200);
   return r.json.data[0].owner;
 }
@@ -820,9 +950,14 @@ describe('Settings › Users', () => {
         let delay = 3_000;
         while (Date.now() < end) {
           attempts++;
+          // Un error de red (recarga del documento) se reintenta; un status distinto de 200 falla enseguida con su
+          // body: p. ej. 403 si el rol del usuario no tiene permiso sobre "notification".
           const r = await api<{ data: { body: string; createdAt: string }[] }>(page, 'GET', '/api/v1/notifications?page=1&limit=20').catch(
             () => undefined,
           );
+          if (r && r.status !== 200) {
+            throw new Error(`GET /api/v1/notifications → ${r.status}: ${JSON.stringify(r.json).slice(0, 300)}`);
+          }
           recent = (r?.json?.data ?? []).filter((n) => Date.parse(n.createdAt) >= since - 2_000);
           if (recent.length) break;
           await page.wait(Math.min(delay, Math.max(0, end - Date.now())));
@@ -874,7 +1009,7 @@ describe('Settings › Users', () => {
       });
 
       it('con el filtro Active = No, la fila aparece atenuada y el menú muestra Activate en lugar de Delete', async () => {
-        await goToInactiveUsers(admin);
+        await goToInactiveUsers(admin, user.email);
         expect(await list.hasRow(user.id)).toBe(true);
         const row = await list.rowStyle(user.id);
         expect(row.cls).toBe(true);
@@ -900,7 +1035,7 @@ describe('Settings › Users', () => {
       });
 
       it('en español: "Activar" pide confirmación con el nombre en negrita y muestra el toast traducido', async () => {
-        await goToInactiveUsers(admin);
+        await goToInactiveUsers(admin, user.email);
         await list.switchLanguage('es');
         // El cambio de idioma re-renderiza la tabla: esperar a que la fila inactiva vuelva a estar lista.
         await list.waitForLoaded();
@@ -953,15 +1088,13 @@ describe('Settings › Users', () => {
       beforeAll(() => freshAdmin());
 
       /**
-       * BUG-13 (tests/APIs/BACKEND_BUGS_REPORT.md): en QA Regression `DELETE /users-data/{id}?force=true`
-       * se cuelga y termina en 524 (~125 s) sin borrar al usuario, así que estos dos casos fallan ahí.
-       * `it.fails` solo en ese ambiente: en los demás siguen siendo guardas normales, y cuando backend lo
-       * corrija pasarán a "fallar" y avisarán de que hay que quitar la marca. El usuario que quede vivo lo
-       * libera el `afterAll` raíz con `deleteOrInactivateUser` (force=true con 15 s → force=false).
+       * Regresiones de BUG-13 (tests/APIs/BACKEND_BUGS_REPORT.md): en QA Regression `DELETE /users-data/{id}?force=true`
+       * se colgaba hasta el 524 (~125 s) sin borrar al usuario. Desde el 2026-12-17 (tras el redeploy) responde 204
+       * en ~3 s y estos casos pasan, así que dejaron de ser `it.fails`. Si el borrado vuelve a colgarse, el usuario
+       * que quede vivo lo libera el `afterAll` raíz con `deleteOrInactivateUser` (force=true con 15 s → force=false).
        */
-      const itBug13 = activeTargetEnv() === 'qaregression' ? it.fails : it;
 
-      itBug13('con reasignación: el usuario se elimina y sus registros pasan al usuario seleccionado [BUG-13]', async () => {
+      it('con reasignación: el usuario se elimina y sus registros pasan al usuario seleccionado [BUG-13]', async () => {
         const user = await ensureUserA();
         if (!recordA) {
           await setRoleOrDomain(admin, user.id, 'roles', TEMP_ROLE, true);
@@ -1014,7 +1147,7 @@ describe('Settings › Users', () => {
         expect(await recordViewOwner(recordA!)).toBe(meLabel);
       });
 
-      itBug13('sin reasignación: el usuario se elimina y sus registros quedan sin Owner (NULL) [BUG-13]', async () => {
+      it('sin reasignación: el usuario se elimina y sus registros quedan sin Owner (NULL) [BUG-13]', async () => {
         const { user, recordId } = await userWithRecord(admin, 'b');
 
         await showOnlyUser(admin, user.email);

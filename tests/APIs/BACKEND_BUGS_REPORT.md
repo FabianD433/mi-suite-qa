@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
+Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -47,10 +47,10 @@ Esto le da a un atacante el mapa del modelo de datos y le confirma qué entradas
 
 | ID | Endpoint | Reproducción | Esperado | Actual |
 |---|---|---|---|---|
-| BUG-01a | `GET /api/v1/roles/` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/roles/?limit=-1&page=0"` | `400` "limit/page inválidos" | `500` — `error: select "dasec"."role".* from "dasec"."role" order by "dasec"."role"."id"::text ASC NULLS FIRST limit $1 offset $2 - LIMIT must not be negative` |
-| BUG-01b | `GET /api/v1/users/` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users/?limit=1&page=1&key=qa_api_nonexistent_col&operator=eq&value=x&condition=AND&open_parens=0&close_parens=0"` | `400` "campo de filtro desconocido" | `500` — `error: select count(*) as "count" from "dasec"."user" where ("qa_api_nonexistent_col" = $1) and "dasec"."user"."active"::boolean = $2 - column "qa_api_nonexistent_col" does not exist` |
-| BUG-01c | `GET /api/v1/users/{userId}` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users/not-a-uuid"` | `400` (id inválido) o `404` | `500` — `error: select TRUE from "dasec"."user" where "id" = $1 limit $2 - invalid input syntax for type uuid: "not-a-uuid"` |
-| BUG-01d | `GET /api/v1/workflow/{id}` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/workflow/not-a-uuid"` | `400` o `404` | `500` — `error: select * from "dasec"."workflow" where "id" = $1 limit $2 - invalid input syntax for type uuid: "not-a-uuid"` |
+| BUG-01a ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/roles/` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/roles/?limit=-1&page=0"` | `400` "limit/page inválidos" | `500` — `error: select "dasec"."role".* from "dasec"."role" order by "dasec"."role"."id"::text ASC NULLS FIRST limit $1 offset $2 - LIMIT must not be negative` |
+| BUG-01b ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/users/` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users/?limit=1&page=1&key=qa_api_nonexistent_col&operator=eq&value=x&condition=AND&open_parens=0&close_parens=0"` | `400` "campo de filtro desconocido" | `500` — `error: select count(*) as "count" from "dasec"."user" where ("qa_api_nonexistent_col" = $1) and "dasec"."user"."active"::boolean = $2 - column "qa_api_nonexistent_col" does not exist` |
+| BUG-01c ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/users/{userId}` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users/not-a-uuid"` | `400` (id inválido) o `404` | `500` — `error: select TRUE from "dasec"."user" where "id" = $1 limit $2 - invalid input syntax for type uuid: "not-a-uuid"` |
+| BUG-01d ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/workflow/{id}` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/workflow/not-a-uuid"` | `400` o `404` | `500` — `error: select * from "dasec"."workflow" where "id" = $1 limit $2 - invalid input syntax for type uuid: "not-a-uuid"` |
 
 Formato de la respuesta actual:
 ```json
@@ -83,9 +83,9 @@ Consecuencias:
 
 | ID | Endpoint | Reproducción | Esperado | Actual |
 |---|---|---|---|---|
-| BUG-02a | `GET /api/v1/users/me` | `curl "$BASE/api/v1/users/me"` <br> `curl -H "Authorization: Bearer invalid.token.value" "$BASE/api/v1/users/me"` | `401` | `500` — `TypeError: undefined is not an object (evaluating 'r.id')` |
-| BUG-02b | `GET /api/v1/users/profile` | `curl "$BASE/api/v1/users/profile"` <br> `curl -H "Authorization: Bearer invalid.token.value" "$BASE/api/v1/users/profile"` | `401` | `500` — `TypeError: undefined is not an object (evaluating 'e.user.id')` |
-| BUG-02c | `POST /api/v1/users/refresh` | `curl -X POST -H "Authorization: Bearer not.a.valid-token" "$BASE/api/v1/users/refresh"` | `401` `refresh.invalid_refresh_token` | `500` — `TypeError: undefined is not an object (evaluating 's.loginInfo')` |
+| BUG-02a ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/users/me` | `curl "$BASE/api/v1/users/me"` <br> `curl -H "Authorization: Bearer invalid.token.value" "$BASE/api/v1/users/me"` | `401` | `500` — `TypeError: undefined is not an object (evaluating 'r.id')` |
+| BUG-02b ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/users/profile` | `curl "$BASE/api/v1/users/profile"` <br> `curl -H "Authorization: Bearer invalid.token.value" "$BASE/api/v1/users/profile"` | `401` | `500` — `TypeError: undefined is not an object (evaluating 'e.user.id')` |
+| BUG-02c ✅ **Corregido 2026-12-17** (QA Regression) | `POST /api/v1/users/refresh` | `curl -X POST -H "Authorization: Bearer not.a.valid-token" "$BASE/api/v1/users/refresh"` | `401` `refresh.invalid_refresh_token` | `500` — `TypeError: undefined is not an object (evaluating 's.loginInfo')` |
 
 Contraste dentro del mismo endpoint:
 - `POST /users/refresh` **sin** header ya responde `401 refresh.invalid_refresh_token`. El fallo ocurre solo cuando el header existe pero el token no decodifica a una sesión.
@@ -127,8 +127,8 @@ Contraste: una propiedad **inexistente** (`{"qa_api_unknown_field":"x"}`) sí re
 | ID | Endpoint | Reproducción | Esperado | Actual | Impacto |
 |---|---|---|---|---|---|
 | BUG-04a | `POST /api/v1/users/login` | `curl -X POST -H 'Content-Type: application/json' "$BASE/api/v1/users/login" -d '{"email":"not-an-email","password":"x"}'` | `400`/`422`: es un error de validación del payload | `401` `type: "BadRequest"`, `message: "login.bad_email"`, `errors: ["network.bad_request"]` | El propio body dice *BadRequest* con status 401. El frontend lo confunde con credenciales erróneas y el rate-limit de fallos de autenticación cuenta errores de formato. |
-| BUG-04b | `GET /api/v1/users/profile/api-keys` | `curl "$BASE/api/v1/users/profile/api-keys"` <br> `curl -H "Authorization: Bearer invalid.token.value" "$BASE/api/v1/users/profile/api-keys"` | `401` (la spec lo documenta) | `400` "User authentication required." `errors: ["network.bad_request"]` | Un cliente no dispara la reautenticación: un 400 se interpreta como un error propio del request. |
-| BUG-04c | `POST /api/v1/users/logout` | `curl -i -X POST "$BASE/api/v1/users/logout"` | `401` (la spec lo documenta) | `204 No Content` | Bajo: el logout es idempotente. Pero el contrato documentado no se cumple y el cliente cree haber cerrado una sesión que no envió. |
+| BUG-04b ✅ **Corregido 2026-12-17** (QA Regression) | `GET /api/v1/users/profile/api-keys` | `curl "$BASE/api/v1/users/profile/api-keys"` <br> `curl -H "Authorization: Bearer invalid.token.value" "$BASE/api/v1/users/profile/api-keys"` | `401` (la spec lo documenta) | `400` "User authentication required." `errors: ["network.bad_request"]` | Un cliente no dispara la reautenticación: un 400 se interpreta como un error propio del request. |
+| BUG-04c ✅ **Corregido 2026-12-17** (QA Regression) | `POST /api/v1/users/logout` | `curl -i -X POST "$BASE/api/v1/users/logout"` | `401` (la spec lo documenta) | `204 No Content` | Bajo: el logout es idempotente. Pero el contrato documentado no se cumple y el cliente cree haber cerrado una sesión que no envió. |
 | BUG-04d | `GET /api/v1/workflow/{id}` | `curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/workflow/00000000-0000-4000-8000-000000000000"` | `404` (la spec lo documenta) | `200` `{"message":"status_messages.workflow_getting_successfully","data":[]}` | El cliente no distingue entre "no existe" y "vacío". Además `data` es un array cuando para un recurso único debería ser un objeto. |
 
 Nota sobre la spec: los endpoints de `Workflow` documentan `201` para respuestas de lectura (`GET /workflow`, `GET /workflow/{id}`). En la práctica responden `200`, así que conviene corregir también el OpenAPI.
@@ -379,6 +379,11 @@ Ver también BUG-13: el mismo timeout `524` a los ~125 s afecta al borrado perma
 
 Detectado en QA Regression el 2026-12-16, tras un run de GitHub Actions en el que `users.spec.ts` y `security-rbac-latency.api.spec.ts` fallaron con `403 status_messages.max_users_reached`.
 
+> **Estado al 2026-12-17: no se reproduce.** Tras el redeploy de QA Regression, `DELETE /users-data/{id}?force=true` responde `204` en ~3 s y `GET /users/{id}` da `404` después. Se comprobó en el aislamiento del pool (Prueba 2, 3,4 s), en 3 reproducciones controladas (2,8–3,2 s) y en las 2 corridas de `users.spec.ts`, donde TC1452 borró sus usuarios y el `afterAll` no dejó ninguno activo.
+> - Los 2 casos de TC1452 en `tests/users/users.spec.ts` ("con reasignación" y "sin reasignación") **dejaron de ser `it.fails`** en QA Regression y vuelven a ser guardas normales (`it`).
+> - No hay confirmación de backend de que se haya corregido. Lo más probable es que el `524` fuera un síntoma del pool de Knex degradado del 2026-12-16 (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)). Si reaparece, TC1452 fallará: es la señal para volver a investigar.
+> - Siguen pendientes de borrar en backend los 5 usuarios de la tabla de abajo.
+
 **Síntoma:**
 
 - El borrado permanente de un usuario (`DELETE /api/v1/users-data/{id}?force=true`, el que usa la opción "Permanent Deletion" de la UI) no responde. Cloudflare corta a los **~125 s con `524`**, la misma firma que el `POST /entities/` de BUG-12.
@@ -425,7 +430,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<id
 - Revisar los bloqueos de la base de datos de QA Regression durante el borrado (`pg_stat_activity`, `pg_locks`). Hacer la reasignación de `Owner` por lotes o de forma asíncrona, devolviendo `202` con un estado consultable.
 - Confirmar si el cupo de licencia cuenta solo usuarios activos. Si cuenta también inactivos, la inactivación no basta y hay que borrarlos en backend.
 
-**Mitigación propuesta para la suite** (pendiente, no aplicada): en los `afterAll`, si el `DELETE ?force=true` no responde 200 o el usuario sigue existiendo, inactivarlo con `?force=false` para no consumir cupo, y avisar en el log.
+**Mitigación en la suite** (aplicada en `tests/support/userFixtures.ts`, `deleteOrInactivateUser`): en los `afterAll`, si el `DELETE ?force=true` no responde 200 o el usuario sigue existiendo, inactivarlo con `?force=false` para no consumir cupo, y avisar en el log.
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 
@@ -484,7 +489,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<id
 - Los `DELETE /users-data/{id}?force=true` de los `afterAll` (9 en total entre API y E2E) respondieron `204` en 2,7–3,2 s, sin el `524` de BUG-13.
 - **Limpieza de Studio verificada por API** tras la corrida: 0 entidades `qa_e2e_ent_*` / `qa_e2e_rel_*`, 0 roles `qa_e2e_role_studio_*` y 0 categorías `qa_e2e_cat_studio_*`.
 
-**Correcciones de backend confirmadas por la suite de API** (los specs todavía no se han actualizado):
+**Correcciones de backend confirmadas por la suite de API** (specs actualizados el 2026-12-17: los 6 casos pasaron de `it.fails` a `it` como regresiones, y `expectRejectedWithoutData` acepta `data` ausente o `[]`):
 - **6 `it.fails` que ahora pasan** (`Expect test to fail`): los defectos están corregidos en QA Regression.
   - BUG-02c: `POST /users/refresh` con token malformado → `401`.
   - BUG-04c: `POST /users/logout` sin token → `401`.
@@ -492,13 +497,18 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<id
   - BUG-01b: `GET /users` con columna de filtro inexistente → `400`, sin SQL.
   - BUG-01c: `GET /users/{id}` con id no-UUID → `400`/`404`, sin SQL.
   - BUG-01d: `GET /workflow/{id}` con id no-UUID → `400`/`404`, sin SQL.
+- **3 correcciones más, ocultas por la aserción anterior** (BUG-02a `/users/me`, BUG-02b `/users/profile`, BUG-04b `/users/profile/api-keys`): sin token o con un Bearer malformado ya responden `401` (`No auth token` / `invalid token`). Sus `it.fails` seguían "fallando como se esperaba" solo porque el body trae `data: []`; al aceptar `[]` pasan, y se convirtieron también en `it.each` de regresión (2026-12-17).
 - **6 `GET` con Bearer malformado** (`/users/`, `/roles/`, `/notifications`, `/notifications/unread-count`, `/workflow`, `/entities/?version=active`): ahora responden `401` correctamente, pero con `data: []` en el body, y la aserción `toBeFalsy()` de la suite rechaza el array vacío. Es un cambio de formato de la respuesta, no un defecto de seguridad: hay que ajustar la aserción.
 - Los `500` de `GET /entities/` (paginado) y de `POST /users/login` (BUG-11) ya no incluyen el SQL ni el texto de la excepción.
 
-**Fallos de UI, aparte y pendientes de analizar** (sin relación con el pool):
-- `tests/users/users.spec.ts` (TC1524, y en cadena TC1453 y TC1525): timeout esperando que el checkbox del rol `role_bef233a6-…` quede marcado en la pestaña Roles.
-- `tests/categories/categories.spec.ts:281`: la categoría no persiste como se espera tras recargar (`expected {…(5)} to match object {…(3)}`).
-- `tests/studio/studio.spec.ts:567` (QAA Test Case, alta de un registro por UI desde el menú lateral): `fill: element not found`.
+**Fallos de UI, sin relación con el pool** (estado al cierre del 2026-12-17):
+- `tests/users/users.spec.ts` (TC1524, TC1453 y TC1525): timeout esperando que el checkbox del rol `role_bef233a6-…` quede marcado. **Resuelto.**
+  - La causa era el tope de administradores del ambiente, no un bug (ver [Nota de ambiente: tope de administradores](#nota-de-ambiente--tope-de-administradores-en-qa-regression-no-es-un-bug)).
+  - Al resolverlo aparecieron fallos que hasta entonces no se veían; se corrigieron en los tests: lista de inactivos paginada, `domain` de `recordOwner` y permiso de notificaciones.
+  - `users.spec.ts` pasa completo: 30 ✓ y 4 omitidos.
+- `tests/categories/categories.spec.ts:281`: `visible: false` tras recargar. **Resuelto.** La columna "Visible" del listado pasó de checkbox a texto "Yes"/"No"; el page object lee ahora ambos formatos, y los 7 tests pasan.
+- `tests/notifications/notifications.spec.ts` (TC1365, visto en un job de CI): `timeout waiting for response to browsingContext.navigate`. No se reprodujo en local; `onDashboard()` reintenta hasta 3 veces ante ese error.
+- `tests/studio/studio.spec.ts:567` (QAA Test Case, alta de un registro por UI desde el menú lateral): `fill: element not found`. **Pendiente de analizar.**
 
 **Conclusión del día:** con el pool limpio, nada reprodujo el `KnexTimeoutError`:
 - las 3 llamadas aisladas;
@@ -509,6 +519,26 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<id
 - Studio con altas reales de entidades.
 
 Lo que distingue al 2026-12-16 es que entonces `POST /entities/` se colgaba hasta el `524` y dejaba entidades huérfanas, y hoy termina en ~2 s. Una explicación posible es que el redeploy, o la limpieza de las huérfanas, eliminó lo que retenía conexiones, pero sin los logs de backend de ese día no se puede confirmar. Si vuelve a ocurrir, los scripts de [`Exploratory/knex-pool-probes/`](../../Exploratory/knex-pool-probes/) y el monitor permiten fechar el momento exacto de la degradación.
+
+### Nota de ambiente — tope de administradores en QA Regression (no es un bug)
+
+Verificado el 2026-12-17 con una reproducción controlada (1 usuario temporal, borrado después con `force=true`):
+
+| Llamada | Status | Body |
+|---|---|---|
+| `PUT /api/v1/roles/{Default role}/users/{id}` (rol con `isAdmin: false`) | `200` | `status_messages.user_added_to_role_successfully` |
+| `PUT /api/v1/roles/{Administrator}/users/{id}` (`bef233a6-…`, `isAdmin: true`) | **`403`** | `{"error":true,"status":403,"message":"status_messages.max_admin_users_reached","errors":["network.forbidden"]}` |
+
+- La licencia del tenant limita los usuarios con un rol de administrador. Hoy hay 3 administradores activos y no se puede asignar Administrator a nadie más. La UI no muestra ningún toast de error: el switch simplemente vuelve a desactivarse.
+- Es un límite de configuración, no un defecto. Junto con `max_users_reached` (tope de usuarios de la licencia, ver BUG-13; TC1526 lo detecta con 8), condiciona qué pueden hacer las suites en este ambiente.
+- **Cambio en la suite:**
+  - `tests/users/users.spec.ts` ya no asigna "Administrator" a sus usuarios temporales. Usa un rol temporal no administrador, `qa_e2e_role_users_<ts>`, creado por API en el `beforeAll` con los permisos mínimos: `Create` y `Get Own` sobre la entidad de registros, y `Get Own` sobre `notification`.
+  - En el `afterAll`, el rol se quita a los usuarios que aún lo tengan (`DELETE /roles/{roleId}/users/{userId}`) y después se borra. El backend no borra un rol con usuarios asignados: `403 "Cannot delete a role with user assigned."`.
+  - Si una asignación de rol vuelve a fallar, `setRoleOrDomain` muestra el status y el body del PUT.
+- **Hallazgos al cambiar de rol** (comportamiento esperado de la app, no son bugs):
+  - Un rol sin permiso sobre `notification` recibe `403 "You don't have access to this entity: [Notification]"` en `GET /notifications`.
+  - Al editar un usuario (`PUT /users/{id}`), su sesión se invalida (`401 login.invalid_token login.reauthenticate`).
+  - Los registros de un owner inactivo siguen siendo legibles para el admin (`200`, con y sin header `domain`). Responden `404` si se piden con otro dominio del admin, o `403 "Domain is inactive"` si ese dominio está inactivo.
 
 ### Observación — información de infraestructura en el JWT (Baja)
 

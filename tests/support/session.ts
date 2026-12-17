@@ -124,11 +124,19 @@ export interface ApiResponse<T> {
 /**
  * Petición a la API desde el navegador, con el token y el dominio de la sesión (el token no sale
  * del navegador). Devuelve el status y el cuerpo (JSON si se puede parsear; si no, el texto).
+ * `opts.domain` sustituye al dominio seleccionado en la página (`localStorage.selectedDomain`): útil cuando el
+ * recurso vive en un dominio concreto y la página puede tener otro seleccionado.
  */
-export async function api<T = unknown>(page: Page, method: string, path: string, body?: unknown): Promise<ApiResponse<T>> {
+export async function api<T = unknown>(
+  page: Page,
+  method: string,
+  path: string,
+  body?: unknown,
+  opts: { domain?: string } = {},
+): Promise<ApiResponse<T>> {
   const raw = await page.evaluate<string>(
     `(async () => {
-      let domain = localStorage.getItem('selectedDomain');
+      let domain = ${opts.domain ? JSON.stringify(opts.domain) : `localStorage.getItem('selectedDomain')`};
       try { const d = JSON.parse(domain); domain = d?.id ?? d?.value ?? d; } catch {}
       const r = await fetch(${JSON.stringify(path)}, {
         method: ${JSON.stringify(method)},

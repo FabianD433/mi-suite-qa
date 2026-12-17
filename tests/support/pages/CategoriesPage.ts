@@ -130,17 +130,24 @@ export class CategoriesPage extends SettingsListPage {
     super(page, { path: CategoriesPage.PATH, listApi: '/api/v1/category-menus/paginated?' });
   }
 
-  /** Filas visibles con nombre, visibilidad e insignias de menús y roles. */
+  /**
+   * Filas visibles con nombre, visibilidad e insignias de menús y roles. La columna "Visible" era un checkbox; desde
+   * 2026-12-17 (QA Regression) es texto "Yes"/"No" ("Sí"/"No" en español): se usa el checkbox si existe y, si no, el texto.
+   */
   async rows(): Promise<CategoryRow[]> {
     return evalJson<CategoryRow[]>(
       this.page,
-      `[...document.querySelectorAll('${LIST_SEL.row}')].map(r => ({
-        id: r.id.replace(/^row-/, ''),
-        name: r.querySelector('[id^="cell-1-"]')?.innerText.trim() ?? '',
-        visible: !!r.querySelector('[id^="cell-2-"] input[type="checkbox"]')?.checked,
-        menus: [...r.querySelectorAll('[id^="cell-3-"] .badge')].map(b => b.innerText.trim()),
-        roles: [...r.querySelectorAll('[id^="cell-4-"] .badge')].map(b => b.innerText.trim()),
-      }))`,
+      `[...document.querySelectorAll('${LIST_SEL.row}')].map(r => {
+        const cell = r.querySelector('[id^="cell-2-"]');
+        const box = cell?.querySelector('input[type="checkbox"]');
+        return {
+          id: r.id.replace(/^row-/, ''),
+          name: r.querySelector('[id^="cell-1-"]')?.innerText.trim() ?? '',
+          visible: box ? box.checked : /^(yes|sí|si)$/i.test(cell?.innerText.trim() ?? ''),
+          menus: [...r.querySelectorAll('[id^="cell-3-"] .badge')].map(b => b.innerText.trim()),
+          roles: [...r.querySelectorAll('[id^="cell-4-"] .badge')].map(b => b.innerText.trim()),
+        };
+      })`,
     );
   }
 
