@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar y que además rompen el listado `GET /entities/` con `500 TypeError`; **3 entidades pendientes de limpieza en backend**) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **6 usuarios inactivados pendientes de borrado en backend**).
+Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -253,6 +253,8 @@ La excepción no se controla y llega al cliente como `500`, con `errors: ["netwo
 {"error":true,"status":500,"message":"error: insert into \"dasec\".\"session\" (\"access_token\", \"created_at\", \"finished_at\", \"image\", \"refresh_token\", \"remoteaddr\", \"updated_at\", \"user_agent\", \"user_id\", \"username\") values ($1, $2, …, $10) returning * - duplicate key value violates unique constraint \"u_session_at\"","errors":["network.internal_server_error"]}
 ```
 
+**2026-12-17, tras el redeploy:** el defecto sigue reproduciéndose. Con 4 y 6 logins en paralelo de la misma cuenta, solo uno responde `200` y el resto `500` (1×200 + 3×500, 1×200 + 5×500), y con 2 logins en paralelo ambos responden `200`. El body del `500` ya es genérico (`{"message":"status_messages.internal_server_error","errors":["network.internal_server_error"]}`), sin el SQL ni la mención a `u_session_at/rt`: la fuga de información parece corregida, pero la colisión sigue. Los logins fallidos no retienen conexiones del pool (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)).
+
 Además, que dos sesiones distintas puedan recibir el mismo token indica que los tokens son predecibles y no únicos por sesión. Si el `INSERT` no fallara (por ejemplo, sin la restricción), dos clientes compartirían la misma sesión, y un logout de uno revocaría la del otro. Posiblemente esto esté relacionado con BUG-05.
 
 **Reproducción** (no modifica datos: solo crea sesiones de la cuenta de QA):
@@ -302,8 +304,14 @@ Detectado en QA Regression el 2026-12-16 al desarrollar `tests/studio/studio.spe
    ```
    - El fallo no es de un registro concreto: aun con `limit=1`, el endpoint cae al montar la respuesta, al leer la longitud (`.length`) de una propiedad que no existe. Lo más probable es la lista de campos o de relaciones de alguna de las 3 entidades huérfanas, que no tienen tabla física.
    - Sin el listado de entidades, todo lo que depende de él queda inutilizable en QA Regression: Studio, el menú lateral de entidades y los selectores de entidad relacionada en reportes y workflows.
-   - No hay acceso al backend para ver la traza, así que la relación con las 3 entidades es una deducción (el listado funcionaba antes de crearlas y no hubo otros cambios de esquema). Para confirmarla: borrarlas en backend y repetir la petición, que debería volver a responder `200`.
+   - ~~No hay acceso al backend para ver la traza, así que la relación con las 3 entidades es una deducción~~ (**descartada el 2026-12-17**, ver el último punto) (el listado funcionaba antes de crearlas y no hubo otros cambios de esquema). Para confirmarla: borrarlas en backend y repetir la petición, que debería volver a responder `200`.
    - Responde en ~150 ms, así que no hay señal de un bloqueo de base de datos en la lectura. Si `POST /entities/` sigue bloqueado no se puede comprobar sin crear otra entidad, y no se ha intentado.
+   - **2026-12-17, tras el redeploy de QA Regression:** la misma petición (con token, sin header `domain`) sigue respondiendo `500`, en 136 ms, pero ahora con el mensaje genérico, sin el texto de la excepción:
+     ```
+     500 — {"error":true,"status":500,"message":"status_messages.internal_server_error","errors":["network.internal_server_error"]}
+     ```
+     El listado sigue roto con el pool limpio, aunque ya no filtra la excepción (el CWE-209 parece corregido en este endpoint). La petición falla rápido y **no satura el pool**: `environment-config/` respondió `200` en 111 ms justo después y en 225 ms a los 5 s.
+   - **2026-12-17, 17:03 UTC: el `500` no lo causan las huérfanas, sino la paginación.** Las 3 entidades huérfanas ya no existen: `/fields` responde `404` y no aparecen en el listado. Aun así, `GET /entities/?version=active&limit=1&page=1` sigue respondiendo `500` (127 ms). La misma petición **sin** `limit`/`page` (`GET /entities/?version=active`, la que usan la suite de API y Studio) responde `200` con las 105 entidades. El fallo está en el manejo de los parámetros de paginación del listado de entidades.
 
 **Cuándo ocurre (observado):**
 
@@ -317,10 +325,10 @@ Detectado en QA Regression el 2026-12-16 al desarrollar `tests/studio/studio.spe
 
 - Los metadatos (`GET /entities/`, `/fields`) se confirman en una operación separada y anterior a la creación de la tabla, que tarda o se bloquea hasta el timeout.
 - Si la creación de la tabla falla o se revierte (al cortarse la conexión o por otra causa), los metadatos no se revierten.
-- Desde que existe la primera entidad huérfana, ninguna alta nueva ha creado su tabla. Es posible que el proceso de alta recorra el esquema y falle por las huérfanas.
+- ~~Desde que existe la primera entidad huérfana, ninguna alta nueva ha creado su tabla. Es posible que el proceso de alta recorra el esquema y falle por las huérfanas.~~ **Descartado el 2026-12-17:** con las 3 huérfanas todavía en el ambiente y el pool recién reiniciado, una alta aislada respondió `201` en 2,1 s y creó su tabla (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17), Prueba 3). El `524` y las altas a medias están más ligados al estado del pool que a las huérfanas.
 - Por otro lado, `DELETE /entities/` parece validar la existencia de la entidad contra la tabla (o contra un estado que solo queda bien con la tabla), así que la considera inexistente aunque sus metadatos sigan publicados.
 
-**Entidades huérfanas pendientes de borrar en backend (QA Regression)** — todas temporales de la suite (prefijo `qa_e2e_`), sin registros, relaciones, menús ni traducciones asociadas:
+**Entidades huérfanas (QA Regression)** — **resuelto el 2026-12-17: ya no existen** (`GET /entities/{id}/fields` → `404` y ausentes de `GET /entities/`). Lo más probable es que backend las borrara durante el redeploy; está pendiente de confirmar. Todas eran temporales de la suite (prefijo `qa_e2e_`), sin registros, relaciones, menús ni traducciones asociadas:
 
 | objectName | id |
 |---|---|
@@ -330,7 +338,7 @@ Detectado en QA Regression el 2026-12-16 al desarrollar `tests/studio/studio.spe
 
 **Impacto:**
 - Las entidades quedan visibles en Studio y en el selector de entidades relacionadas, pero inutilizables.
-- Además tiran el listado completo de entidades (`GET /entities/` → `500 TypeError`, punto 3 del síntoma): el defecto deja de afectar solo a las entidades huérfanas y afecta a todo el ambiente.
+- Además tiran el listado completo de entidades (`GET /entities/` → `500 TypeError`, punto 3 del síntoma): el defecto deja de afectar solo a las entidades huérfanas y afecta a todo el ambiente. *(Corregido el 2026-12-17: el `500` del listado persiste sin las huérfanas y depende de `limit`/`page`; ver el punto 3 del síntoma.)*
 - Tras una alta fallida, el usuario no puede reintentar con el mismo `objectName` ni borrar el resultado.
 - Hasta que se corrija, la suite de Studio no puede correr contra QA Regression sin acumular basura de esquema.
 
@@ -358,9 +366,10 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/entities/?vers
 - Que `DELETE /entities/` borre los metadatos aunque la tabla no exista (con `DROP TABLE IF EXISTS`).
 - No incluir el SQL en el `500` del listado.
 - Que `GET /entities/` tolere entidades con metadatos incompletos (omitirlas o marcarlas como dañadas) en lugar de caer con `TypeError`, y que no devuelva el texto de la excepción al cliente.
+- Revisar el manejo de `limit`/`page` en `GET /entities/`: con `limit=1&page=1` responde `500` y sin paginación `200` (2026-12-17).
 
 **Mitigación en la suite:**
-- `tests/studio/studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, y **queda suspendida contra QA Regression hasta que backend borre las 3 entidades y corrija el alta**.
+- `tests/studio/studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, y quedó suspendida contra QA Regression hasta que backend borrara las 3 entidades y corrigiera el alta. **El 2026-12-17 se volvió a ejecutar** con el flag: el alta respondió `201` en ~2 s y la limpieza dejó 0 entidades, roles y categorías temporales (ver el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión)).
 - La suite espera a que cada `POST` de alta termine (no corta la conexión) y verifica que la tabla existe antes de continuar.
 - La limpieza reconoce las entidades huérfanas (`404 entity_does_not_exists`). Si vienen de una ejecución anterior las avisa sin fallar; si las creó la ejecución actual, falla.
 
@@ -377,6 +386,7 @@ Detectado en QA Regression el 2026-12-16, tras un run de GitHub Actions en el qu
 - Probado a mano con 3 usuarios temporales, uno a uno: 3 × `524` y 3 × `200` al releer.
 - Se repitió en el re-run de CI de las 16:39 UTC: sus 3 usuarios temporales tampoco se pudieron borrar. En la UI (Settings › Users › Delete › Permanent Deletion) se ve el error genérico "Intentar más tarde".
 - Los usuarios no tenían dominios asignados (su dominio temporal ya estaba borrado). Los dos `qa-tenant-*` tenían 1 rol y el `qa-rbac-*` ninguno.
+- **2026-12-17, con el pool recién reiniciado:** `DELETE /users-data/5e106970-…?force=true` sobre un usuario temporal inactivo respondió `204` en 3,4 s, y después `GET /users/{id}` dio `404`. El `524` no se reprodujo, así que no es intrínseco al endpoint. Los datos son compatibles con que solo aparezca cuando la base de datos ya está bloqueada o el pool degradado, pero eso no está confirmado: sería la misma causa compartida con BUG-12 que se describe abajo.
 - La inactivación ligera de la UI ("Safe Inactivation", `DELETE /api/v1/users-data/{id}?force=false`) sí funciona: `200` `status_messages.user_inactivated_successfully` en ~0,2 s, y el usuario queda `active: false`.
 
 **Impacto:**
@@ -387,11 +397,10 @@ Detectado en QA Regression el 2026-12-16, tras un run de GitHub Actions en el qu
 
 **Causa probable** (sin acceso al backend; a confirmar): el borrado permanente reasigna o anula el `Owner` de los registros del usuario en todas las entidades (ver TC1452) antes de borrarlo. En este ambiente, esa operación, o la de alta de tablas de BUG-12, se bloquea en base de datos (bloqueo de tabla o transacción larga) hasta el timeout del proxy, y la transacción se revierte. Que ambos endpoints fallen igual el mismo día apunta a un bloqueo compartido en la base de datos de QA Regression.
 
-**Usuarios temporales pendientes de borrar en backend (QA Regression)** — todos de la suite, ya **inactivados** el 2026-12-16 con `force=false` para liberar el cupo:
+**Usuarios temporales pendientes de borrar en backend (QA Regression)** — todos de la suite, ya **inactivados** el 2026-12-16 con `force=false` para liberar el cupo. Quedan **5**: `5e106970-f7a2-47ae-84d2-6b623f5624c8` (`qa-tenant-a-1797436267035@yopmail.com`) se borró el 2026-12-17 con `force=true` (`204`, ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)).
 
 | Email | id |
 |---|---|
-| `qa-tenant-a-1797436267035@yopmail.com` | `5e106970-f7a2-47ae-84d2-6b623f5624c8` |
 | `qa-tenant-b-1797436267331@yopmail.com` | `f3b8d470-b146-48c1-b6c2-fa53b93bec9e` |
 | `qa-rbac-low-1797436578082@yopmail.com` | `3becd6bb-9bb6-4c64-aa45-7e376fc995ff` |
 | `qa-tenant-a-1797439173965@yopmail.com` | `5bc93f69-ca6c-48e5-a9b5-bdf1efa0988d` |
@@ -418,6 +427,152 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<id
 
 **Mitigación propuesta para la suite** (pendiente, no aplicada): en los `afterAll`, si el `DELETE ?force=true` no responde 200 o el usuario sigue existiendo, inactivarlo con `?force=false` para no consumir cupo, y avisar en el log.
 
+### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
+
+**Contexto:** el 2026-12-16 QA Regression quedó bloqueado: hasta `POST /users/login` y `GET /environment-config/` respondían `500 KnexTimeoutError: Knex: Timeout acquiring a connection. The pool is probably full`. Backend hizo redeploy para liberar el pool. El 2026-12-17 se probaron, una a una y sin paralelismo, las tres llamadas sospechosas (la Prueba 3, con el OK de backend), midiendo la salud del pool (`GET /api/v1/environment-config/`) antes y después de cada una. (`GET /api/v1/status` no existe en este backend: `404`.)
+
+| Hora (UTC) | Llamada | Resultado | Tiempo | Pool después (`environment-config/`) |
+|---|---|---|---|---|
+| 14:42:20 | Línea base | `200` | 322 ms | — |
+| 14:42:21 | `POST /users/login` | `200` | 519 ms | `200`, 104 ms |
+| 14:42:21 | **Prueba 1:** `GET /entities/?version=active&limit=1&page=1` | `500` `status_messages.internal_server_error` | 136 ms | `200`, 111 ms · +5 s: `200`, 225 ms |
+| 14:42:27 | **Prueba 2:** `DELETE /users-data/5e106970-…?force=true` (usuario temporal inactivo de BUG-13; sin cortar la conexión, timeout de 135 s) | `204`, y después `GET /users/{id}` → `404` | 3,4 s | inmediato: `200`, 111 ms · +30 s: `200`, 144 ms · +60 s: `200`, 413 ms |
+| 15:51:54 | **Prueba 3:** `POST /entities/?version=active` con el payload mínimo de `createEntityViaApi` (`tests/studio/studio.spec.ts`): entidad `qa_probe_ent_1797522714901` con los campos `id` y `name`; sin cortar la conexión, timeout de 135 s | `201` `status_messages.entity_created`, con `id` `db702fb9-…`. Tabla física creada: `GET /entities/{id}?…&limit=1` (con header `domain`) → `200`, 0 registros | 2,1 s | inmediato: `200`, 136 ms · +30 s: `200`, 298 ms · +60 s: `200`, 148 ms |
+| 15:55:09 | Limpieza de la Prueba 3: `DELETE /entities/?version=active&entities=db702fb9-…` | `200` `status_messages.entities_deleted`; después `/fields` → `404` | 363 ms | `200`, 109 ms |
+
+**Pruebas de concurrencia y capacidad (2026-12-17, 16:10–16:25 UTC).** Script: [`Exploratory/knex-pool-probes/concurrency-probe.mjs`](../../Exploratory/knex-pool-probes/concurrency-probe.mjs) (tandas con `Promise.all`, un solo token reutilizado para las lecturas, 5 s de pausa entre tandas, corte automático si `environment-config/` falla, tarda más de 3 s o aparece `KnexTimeoutError`).
+
+| Hora (UTC) | Tanda | N en paralelo | Resultado | Tiempos | Pool después (`environment-config/`) |
+|---|---|---|---|---|---|
+| 16:10:28 | `GET /entities/?version=active&limit=1&page=1` | 2 | 2×`500` | mín 158 · máx 201 ms | `200`, 99 ms |
+| 16:10:34 | ídem | 4 | 4×`500` | mín 168 · máx 342 ms | `200`, 112 ms |
+| 16:10:39 | ídem | 6 | 6×`500` | mín 178 · máx 337 ms | `200`, 160 ms |
+| 16:10:45 | ídem | 10 | 10×`500` | mín 184 · máx 348 ms | `200`, 117 ms |
+| 16:22:26 | `POST /users/login` (misma cuenta) | 2 | 2×`200` | mín 473 · máx 935 ms | `200`, 112 ms |
+| 16:22:32 | ídem | 4 | 1×`200` · 3×`500` (BUG-11) | mín 541 · máx 669 ms | `200`, 110 ms |
+| 16:22:38 | ídem | 6 | 1×`200` · 5×`500` (BUG-11) | mín 717 · máx 1136 ms | `200`, 100 ms · +30 s: `200`, 144 ms |
+| 16:25:40 | **Capacidad:** `GET /environment-config/` | 10 | 10×`200` | mín 336 · mediana 503 · máx 693 · total 830 ms | — |
+
+- Todos los `500` del listado y del login traen el mensaje genérico `status_messages.internal_server_error`, sin SQL ni texto de excepción.
+- La prueba de capacidad se hizo después de los 8 logins fallidos. Si cada `500` de BUG-11 hubiera dejado una transacción abierta, en un pool de 10 conexiones solo quedarían 2 libres, y varias de las 10 lecturas simultáneas habrían esperado segundos o fallado. Respondieron todas en < 700 ms, así que **se descarta una fuga parcial**, con tres supuestos que backend debe confirmar con la configuración, sin acceso a PostgreSQL:
+  1. `pool.max` de Knex ≤ 10 (con un pool mayor, una fuga de 8 no se vería con 10 peticiones).
+  2. `GET /environment-config/` consulta la base de datos en cada petición, sin caché (lo indica que cayera con `KnexTimeoutError` durante el incidente).
+  3. Hay una sola instancia del backend detrás del balanceador.
+
+**Conclusiones:**
+- **Las tres llamadas aisladas terminaron sin retener conexiones.** Con el pool limpio, el listado de entidades (BUG-12, punto 3) falla en ~140 ms, el borrado permanente de usuarios (BUG-13) termina bien en 3,4 s y el alta de entidades (BUG-12) termina bien en 2,1 s. En ningún caso `environment-config/` se degradó, ni justo después ni a los 30 o 60 s.
+- Ni `POST /entities/` ni `DELETE /users-data/{id}?force=true` reprodujeron el `524` de forma aislada. El `524` no es intrínseco a esos endpoints: lo más probable es que sea un síntoma de un pool ya degradado (las peticiones esperan una conexión libre hasta el timeout de Cloudflare) y no su causa.
+- **Tampoco lo reproducen las tandas en paralelo:** ni las lecturas (hasta 10 simultáneas), ni los logins concurrentes que provocan BUG-11 (hasta 6), ni la prueba de capacidad posterior degradaron el pool limpio. Los `500` de BUG-11 no retienen conexiones (con los supuestos de arriba).
+- **Hipótesis que sigue abierta:** saturación del pool bajo la carga mixta y sostenida de una corrida real de CI (varias suites que combinan login, lecturas y escrituras durante minutos), o una condición del 2026-12-16 que hoy no se repite, como las altas de `POST /entities/` que entonces sí se colgaban hasta el `524`. Una vez saturado el pool, las operaciones largas (alta de tablas, reasignación de `Owner`) se quedarían a medias con el `524`, lo que explicaría BUG-12 y BUG-13. **No está confirmada.**
+- **Siguiente paso:** (1) que backend confirme los 3 supuestos de configuración (`pool.max`, caché de `environment-config/` y número de instancias); (2) ~~decidir si se ejecuta una corrida real de CI contra QA Regression~~: **hecho el 2026-12-17**, sin reproducir el error (ver el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión)). Backend no tiene acceso a `pg_stat_activity` ni `pg_locks` en QA Regression, así que la reproducción final en `localhost` se puede hacer con los scripts de [`Exploratory/knex-pool-probes/`](../../Exploratory/knex-pool-probes/), sin dependencias (Node 18+), que no imprimen credenciales ni tokens:
+  - `node Exploratory/knex-pool-probes/concurrency-probe.mjs .env --base=http://localhost:3000 --target=entities-list|login --waves=2,4,6,10`
+  - `node Exploratory/knex-pool-probes/capacity-probe.mjs --base=http://localhost:3000 --n=10`
+- **Para backend (en `localhost` o donde haya acceso a PostgreSQL):** mirar `pg_stat_activity` (número de conexiones por estado, sobre todo `idle in transaction`, y la consulta que las originó) y `pg_locks` mientras corren los scripts o la suite de API, y comparar el tamaño del pool de Knex (`pool.max`) con el pico de peticiones concurrentes. Revisar también que todas las rutas de error liberen la transacción (`trx.rollback()` / `.transacting(trx)`), como sugiere el propio mensaje de Knex.
+- **Observación menor de la Prueba 3:** el campo `id` se envió como `type: "integer"` y la respuesta lo devuelve como `type: "string"`, con `primaryKey: true` y `unique: true`. Hay que confirmar con backend si esa normalización es intencional.
+
+### Cierre del 2026-12-17 — corridas con monitor, correcciones verificadas y conclusión
+
+**Corridas reales de la suite con monitor.** Un proceso aparte hizo un solo `GET /api/v1/environment-config/` cada 5 s (timeout 10 s), con corte automático de la suite si fallaba, superaba los 3 000 ms o devolvía `KnexTimeoutError`. Las peticiones `fetch` de Node (login, helpers de API y limpieza) se registraron con su spec y su test; el tráfico del navegador no. Las tres corridas fueron secuenciales y contra QA Regression:
+
+| Corrida (UTC) | Duración | Muestras del monitor | Mín · mediana · p95 · máx | `KnexTimeoutError` / `524` | Tests |
+|---|---|---|---|---|---|
+| Suite de API (`vitest run tests/APIs`), 16:33–16:34 | 61 s | 12/12 `200` | 111 · 181 · 341 · **341 ms** | 0 / 0 (323 requests: 3×`500` ya conocidos, Grupo 3, BUG-11 y BUG-10b) | 74 ✓ · 17 fallos esperados · 12 ✗ |
+| E2E sin Studio (`--exclude tests/APIs/** --exclude tests/studio/**`), 16:36–16:58 | 21 min | 257/257 `200` | 120 · 171 · 375 · **1 727 ms** | 0 / 0 | 142 ✓ · 6 fallos esperados · 18 omitidos · 2 ✗ |
+| Studio (`DATASCEND_ALLOW_SCHEMA_CHANGES=true`), 17:00–17:03 | 2 min 20 s | 27/27 `200` | 140 · 170 · 380 · **679 ms** | 0 / 0 (`POST /entities/` → `201` en 1,9 s) | 7 ✓ · 1 ✗ |
+
+- En la E2E hubo tres picos aislados por encima de 1 s, todos bajo el umbral: 16:43:46 (1 165 ms, `roles.spec.ts`), 16:50:01 (1 491 ms, `reports.spec.ts`) y 16:53:31 (1 727 ms, `notifications.spec.ts`). La muestra siguiente volvió en cada caso a ~170 ms.
+- Los `DELETE /users-data/{id}?force=true` de los `afterAll` (9 en total entre API y E2E) respondieron `204` en 2,7–3,2 s, sin el `524` de BUG-13.
+- **Limpieza de Studio verificada por API** tras la corrida: 0 entidades `qa_e2e_ent_*` / `qa_e2e_rel_*`, 0 roles `qa_e2e_role_studio_*` y 0 categorías `qa_e2e_cat_studio_*`.
+
+**Correcciones de backend confirmadas por la suite de API** (los specs todavía no se han actualizado):
+- **6 `it.fails` que ahora pasan** (`Expect test to fail`): los defectos están corregidos en QA Regression.
+  - BUG-02c: `POST /users/refresh` con token malformado → `401`.
+  - BUG-04c: `POST /users/logout` sin token → `401`.
+  - BUG-01a: `GET /roles` con `limit` negativo o `page=0` → `400`, sin SQL.
+  - BUG-01b: `GET /users` con columna de filtro inexistente → `400`, sin SQL.
+  - BUG-01c: `GET /users/{id}` con id no-UUID → `400`/`404`, sin SQL.
+  - BUG-01d: `GET /workflow/{id}` con id no-UUID → `400`/`404`, sin SQL.
+- **6 `GET` con Bearer malformado** (`/users/`, `/roles/`, `/notifications`, `/notifications/unread-count`, `/workflow`, `/entities/?version=active`): ahora responden `401` correctamente, pero con `data: []` en el body, y la aserción `toBeFalsy()` de la suite rechaza el array vacío. Es un cambio de formato de la respuesta, no un defecto de seguridad: hay que ajustar la aserción.
+- Los `500` de `GET /entities/` (paginado) y de `POST /users/login` (BUG-11) ya no incluyen el SQL ni el texto de la excepción.
+
+**Fallos de UI, aparte y pendientes de analizar** (sin relación con el pool):
+- `tests/users/users.spec.ts` (TC1524, y en cadena TC1453 y TC1525): timeout esperando que el checkbox del rol `role_bef233a6-…` quede marcado en la pestaña Roles.
+- `tests/categories/categories.spec.ts:281`: la categoría no persiste como se espera tras recargar (`expected {…(5)} to match object {…(3)}`).
+- `tests/studio/studio.spec.ts:567` (QAA Test Case, alta de un registro por UI desde el menú lateral): `fill: element not found`.
+
+**Conclusión del día:** con el pool limpio, nada reprodujo el `KnexTimeoutError`:
+- las 3 llamadas aisladas;
+- las tandas en paralelo de lecturas (hasta 10) y de logins (hasta 6);
+- la prueba de capacidad;
+- la suite de API completa;
+- 21 min de E2E;
+- Studio con altas reales de entidades.
+
+Lo que distingue al 2026-12-16 es que entonces `POST /entities/` se colgaba hasta el `524` y dejaba entidades huérfanas, y hoy termina en ~2 s. Una explicación posible es que el redeploy, o la limpieza de las huérfanas, eliminó lo que retenía conexiones, pero sin los logs de backend de ese día no se puede confirmar. Si vuelve a ocurrir, los scripts de [`Exploratory/knex-pool-probes/`](../../Exploratory/knex-pool-probes/) y el monitor permiten fechar el momento exacto de la degradación.
+
 ### Observación — información de infraestructura en el JWT (Baja)
 
 El payload del `accessToken` (que solo está codificado en base64, no cifrado) incluye el objeto `user` completo y `loginInfo.remoteAddr` con una IP interna de la red de contenedores (`172.21.x.x`). Se recomienda reducir los claims a `sub` y `exp`, más los mínimos imprescindibles.
+
+
+QA Validation Summary — Auth Guard Enforcement & Runtime Error Sanitization (QA2)
+
+Environment: QA2 ([https://qa2.datascend.net](https://qa2.datascend.net))
+
+Validation Date: December 16, 2026
+
+Status: PASSED — Ready for Closure
+
+Verification Summary
+Re-tested /users/me, /users/profile, and /users/refresh in an Incognito session (with credentials: 'omit') using missing Authorization headers, empty Bearer values, malformed tokens, and invalid JWT signatures. The authentication guard now rejects all unauthenticated or malformed requests with 401 Unauthorized before reaching controller logic, completely eliminating HTTP 500 responses and internal TypeError variable leaks (r.id, e.user.id, s.loginInfo).
+
+Executed Test Cases (9/9 Passed)
+
+TC 01 — GET /api/v1/users/me (No Authorization header): → 401 Unauthorized (No runtime/stack leak)
+
+TC 02 — GET /api/v1/users/me (Bearer malformed_token): → 401 Unauthorized (No runtime/stack leak)
+
+TC 03 — GET /api/v1/users/profile (No Authorization header): → 401 Unauthorized (No runtime/stack leak)
+
+TC 04 — GET /api/v1/users/profile (Bearer malformed_token): → 401 Unauthorized (No runtime/stack leak)
+
+TC 05 — POST /api/v1/users/refresh (Bearer malformed_token): → 401 Unauthorized (No runtime/stack leak)
+
+TC 06 — POST /api/v1/users/refresh (No Authorization header): → 401 Unauthorized (No runtime/stack leak)
+
+TC 07 — GET /api/v1/users/me (Empty Bearer  header): → 401 Unauthorized (No runtime/stack leak)
+
+TC 08 — GET /api/v1/users/me (Invalid JWT signature): → 401 Unauthorized (No runtime/stack leak)
+
+TC 09 — GET /api/v1/users/profile (Invalid JWT signature): → 401 Unauthorized (No runtime/stack leak)
+
+Regression Check
+
+Verified authenticated sessions continue receiving 200 OK on /users/me and /users/profile without regressions.
+
+Conclusion: Authentication middleware validation and error sanitization are working as expected across all critical user endpoints. Moving ticket to Verified / Done.
+
+
+
+
+
+Hola equipo, actualización urgente sobre QA Regression (qaregression.datascend.net):
+
+El ambiente quedó completamente bloqueado porque se agotó el pool de conexiones de Knex hacia PostgreSQL; ahora incluso login y environment-config/ están devolviendo HTTP 500 con esta traza:
+
+JSON
+{
+  "error": true,
+  "status": 500,
+  "type": "KnexTimeoutError",
+  "message": "Knex: Timeout acquiring a connection. The pool is probably full. Are you missing a .transacting(trx) call?"
+}
+Para destrabarlo necesitamos:
+
+Reiniciar el servicio/contenedor de backend en QA Regression para liberar las conexiones colgadas del pool de Knex/PostgreSQL.
+
+Eliminar directamente en metadata los 9 registros huérfanos que originaron los locks y el 500 (TypeError) en GET /api/v1/entities/:
+
+3 entidades sin tabla física (BUG-12): 1c240710-1461-4563-af1e-de054f79449e, a5d27397-5b1b-4eb6-a970-d2baaee8a8a7, 309f7bcc-f2c9-4ff9-88fc-9f80c6b6ebc2
+
+6 usuarios temporales inactivos (BUG-13): 5e106970-f7a2-47ae-84d2-6b623f5624c8, f3b8d470-b146-48c1-b6c2-fa53b93bec9e, 3becd6bb-9bb6-4c64-aa45-7e376fc995ff, 5bc93f69-ca6c-48e5-a9b5-bdf1efa0988d, db75056e-9881-4850-aa55-867bcf5d9cd3, cee3b8ff-4061-41a5-93ac-49ed8ac44080

@@ -17,8 +17,9 @@ import { LoginPage } from './pages/LoginPage';
  * Va por API, sin navegador, con la misma petición que hace la pantalla Profile al guardar: `PUT /users/{id}`
  * con el perfil completo de `GET /users/profile` y solo `preferences.language` cambiado (`PATCH
  * /users/profile` no existe: 404). Si ya está en ese idioma, no escribe nada. Se ejecuta una vez por
- * archivo de test (ver tests/support/e2e-setup.ts y `loggedInPage`). Reintenta porque el login puede
- * devolver de forma intermitente tokens inutilizables (BUG-05, tests/APIs/BACKEND_BUGS_REPORT.md).
+ * archivo de test (ver tests/support/e2e-setup.ts y `loggedInPage`). El login va por `loginWithRetry`
+ * (5xx transitorios y colisión de sesión, BUG-11), y la operación completa se reintenta con pausa porque el
+ * login puede devolver de forma intermitente tokens inutilizables (BUG-05, tests/APIs/BACKEND_BUGS_REPORT.md).
  */
 export function ensureAccountLanguage(language: Preferences['language'] = 'en'): Promise<void> {
   languageEnsured ??= (async () => {
@@ -28,6 +29,10 @@ export function ensureAccountLanguage(language: Preferences['language'] = 'en'):
         return await setAccountLanguage(language);
       } catch (e) {
         lastError = e;
+        if (attempt < 3) {
+          console.warn(`[session] idioma de la cuenta, intento ${attempt}/3: ${String(e)}; reintentando`);
+          await backoff();
+        }
       }
     }
     languageEnsured = undefined; // que el siguiente archivo lo vuelva a intentar
@@ -38,15 +43,56 @@ export function ensureAccountLanguage(language: Preferences['language'] = 'en'):
 
 let languageEnsured: Promise<void> | undefined;
 
+/** 5xx que se reintentan en el login: colisión de sesión (BUG-11, siempre 500) y fallos de gateway. */
+const RETRYABLE_LOGIN_STATUS = [500, 502, 503, 504];
+
+/**
+ * Pausa aleatoria de 2–4 s. Debe superar el segundo: BUG-11 ocurre cuando dos logins de la misma cuenta
+ * caen en el mismo segundo (mismo JWT → viola `u_session_at` / `u_session_rt` en "dasec"."session"). El
+ * componente aleatorio evita que dos clientes que chocaron vuelvan a reintentar a la vez.
+ */
+const backoff = () => new Promise<void>((r) => setTimeout(r, 2_000 + Math.random() * 2_000));
+
+/**
+ * `POST /users/login` por API con hasta `attempts` intentos (3) y backoff de 2–4 s ante HTTP 500/502/503/504
+ * o error de red. Cualquier otro estado (p. ej. 401 por credenciales) falla enseguida. Devuelve el
+ * access token. En el log solo aparecen el estado y un extracto del body de error, nunca credenciales ni tokens.
+ */
+export async function loginWithRetry(email: string, password: string, attempts = 3): Promise<string> {
+  for (let i = 1; ; i++) {
+    let status: number | 'red';
+    let detail = '';
+    try {
+      const res = await fetch(`${BASE_URL}/api/v1/users/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const text = await res.text();
+      let token: string | undefined;
+      try {
+        token = JSON.parse(text)?.accessToken;
+      } catch {
+        /* body no JSON */
+      }
+      if (res.ok && token) return token;
+      status = res.status;
+      if (!RETRYABLE_LOGIN_STATUS.includes(res.status)) throw new Error(`login → ${res.status}`);
+      detail = /u_session_(at|rt)/.test(text) ? ' (colisión de sesión, BUG-11)' : ` · ${text.slice(0, 200)}`;
+    } catch (e) {
+      if ((e as Error).message.startsWith('login →')) throw e;
+      status = 'red';
+      detail = ` (${(e as Error).message})`;
+    }
+    if (i >= attempts) throw new Error(`login → ${status} tras ${attempts} intentos${detail}`);
+    console.warn(`[session] login intento ${i}/${attempts}: ${status}${detail}; reintentando en 2–4 s`);
+    await backoff();
+  }
+}
+
 async function setAccountLanguage(language: Preferences['language']): Promise<void> {
   const { email, password } = credentials();
-  const loginRes = await fetch(`${BASE_URL}/api/v1/users/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  const token: string | undefined = (await loginRes.json().catch(() => ({})))?.accessToken;
-  if (!loginRes.ok || !token) throw new Error(`login → ${loginRes.status}`);
+  const token = await loginWithRetry(email, password);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
   const readProfile = async (): Promise<Record<string, unknown> & { id: string; preferences: Preferences }> => {
