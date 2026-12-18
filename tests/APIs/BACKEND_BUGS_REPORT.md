@@ -276,7 +276,7 @@ for i in 1 2 3; do curl -s -X POST "$BASE/api/v1/users/login" -H 'Content-Type: 
 - Incluir en cada token un `jti` aleatorio (UUID v4) o un identificador de sesión único, para que dos logins nunca produzcan el mismo JWT.
 - Capturar los errores de la base de datos en el login y responder un error genérico sin el SQL, como ya se pide para el Grupo 1.
 
-**Mitigación en la suite:** `login()` en `critical-endpoints.api.spec.ts` registra el body de cualquier `5xx` y reintenta, pasado el segundo, cuando detecta `u_session_at` / `u_session_rt`. No se marca con `it.fails` porque es intermitente.
+**Mitigación en la suite:** en `critical-endpoints.api.spec.ts`, cada `POST /users/login` de la misma cuenta espera al menos 1,1 s desde que terminó el anterior (`spacedLoginPost`). Así no hay dos logins en el mismo segundo, tampoco entre el `beforeAll` y el `@smoke` ni en los reintentos de `validLogin()`. Como respaldo, `login()` registra el body de cualquier `5xx`. Un `500` con `status_messages.internal_server_error`, el body genérico que devuelve el backend desde el 2026-12-17, se trata como posible colisión de BUG-11: se reintenta **una sola vez** en otro segundo y queda etiquetado en el log. Si vuelve a fallar, el test falla con ese body. No se marca con `it.fails` porque es intermitente. (Origen: fallo del `@smoke` de login en el job programado del 2026-12-18, con el `beforeAll` y el `@smoke` en el mismo segundo.)
 
 ### BUG-12 — `POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física, que `DELETE /entities/` no puede borrar (Alta)
 

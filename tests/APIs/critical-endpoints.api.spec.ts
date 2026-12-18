@@ -208,22 +208,44 @@ type LoginBody = { accessToken: string; refreshToken: string; expiresIn: number;
 const TRANSIENT_STATUS = [502, 503, 504];
 const TRANSIENT_BODY = /pool|timeout|timed out|ECONNRESET|ECONNREFUSED|too many (connections|clients)|connection terminated/i;
 /**
- * Defecto de backend (verificado en QA Regression el 2026-12-16): dos logins del mismo usuario en el mismo segundo
- * generan el mismo JWT y el INSERT en "dasec"."session" viola `u_session_at` / `u_session_rt` → 500 con el SQL en el
- * body. Se reintenta pasado el segundo, y queda en el log.
+ * BUG-11 (QA Regression): dos logins del mismo usuario en el mismo segundo generan el mismo JWT y el INSERT en
+ * "dasec"."session" viola `u_session_at` / `u_session_rt` → 500. Antes del redeploy del 2026-12-17 el body traía
+ * el SQL; desde entonces es genérico (`status_messages.internal_server_error`), así que se reconocen ambas formas.
  */
 const SESSION_COLLISION = /u_session_(at|rt)/;
+const GENERIC_500 = /status_messages\.internal_server_error/;
 
 /**
- * POST /users/login. Un 5xx se registra con su body (en CI solo se veía "500 ≠ 200"). Se reintentan con una pausa
- * breve los transitorios (502/503/504, errores de pool o de red) y la colisión de sesión. Cualquier otro 5xx se
- * devuelve tal cual para que el test falle con él.
+ * Separación mínima entre dos `POST /users/login` de la misma cuenta (BUG-11): con más de 1 s entre ellos el JWT
+ * cambia de segundo y no hay colisión. Se mide desde que terminó el login anterior, por lo que también cubre el
+ * `beforeAll` seguido del `@smoke` y los reintentos de `validLogin()`.
+ */
+const LOGIN_SPACING_MS = 1_100;
+const lastLoginAt = new Map<string, number>();
+
+async function spacedLoginPost(email: string, password: string): Promise<ApiResponse<LoginBody>> {
+  const key = email.trim().toLowerCase();
+  const wait = (lastLoginAt.get(key) ?? 0) + LOGIN_SPACING_MS - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  try {
+    return await post<LoginBody>('/api/v1/users/login', { email, password }, { token: null });
+  } finally {
+    lastLoginAt.set(key, Date.now());
+  }
+}
+
+/**
+ * POST /users/login, espaciado por cuenta (ver `spacedLoginPost`). Un 5xx se registra con su body (en CI solo se
+ * veía "500 ≠ 200"). Se reintentan con una pausa breve los transitorios (502/503/504, errores de pool o de red).
+ * Un 500 con la firma de BUG-11 (SQL de `u_session_*` o el body genérico) se reintenta UNA sola vez, ya en otro
+ * segundo; si vuelve a fallar, o es cualquier otro 5xx, se devuelve tal cual para que el test falle con él.
  */
 async function login(email = EMAIL, password = PASSWORD, attempts = 3): Promise<ApiResponse<LoginBody>> {
+  let collisionRetried = false;
   for (let i = 1; ; i++) {
     let res: ApiResponse<LoginBody>;
     try {
-      res = await post<LoginBody>('/api/v1/users/login', { email, password }, { token: null });
+      res = await spacedLoginPost(email, password);
     } catch (e) {
       // Error de red (fetch failed / socket cerrado): transitorio.
       if (i >= attempts) throw e;
@@ -233,12 +255,20 @@ async function login(email = EMAIL, password = PASSWORD, attempts = 3): Promise<
     }
     if (res.status < 500) return res;
     const body = typeof res.json === 'string' ? res.json : JSON.stringify(res.json);
-    const collision = SESSION_COLLISION.test(body);
-    const transient = collision || TRANSIENT_STATUS.includes(res.status) || TRANSIENT_BODY.test(body);
-    const kind = collision ? ' (colisión de sesión: login repetido en el mismo segundo)' : transient ? ' (transitorio)' : '';
-    console.warn(`[login] intento ${i}/${attempts}: HTTP ${res.status}${kind} · body: ${body.slice(0, 500)}`);
-    if (!transient || i >= attempts) return res;
-    await new Promise((r) => setTimeout(r, 1_100 * i));
+    const collision = res.status === 500 && (SESSION_COLLISION.test(body) || GENERIC_500.test(body));
+    const transient = !collision && (TRANSIENT_STATUS.includes(res.status) || TRANSIENT_BODY.test(body));
+    const retry = i < attempts && (collision ? !collisionRetried : transient);
+    const kind = collision
+      ? ' (posible colisión de sesión BUG-11: login repetido en el mismo segundo)'
+      : transient
+        ? ' (transitorio)'
+        : '';
+    const next = retry ? '; reintentando' : collision && collisionRetried ? '; ya se reintentó una vez, sin más reintentos' : '';
+    console.warn(`[login] intento ${i}/${attempts}: HTTP ${res.status}${kind}${next} · body: ${body.slice(0, 500)}`);
+    if (!retry) return res;
+    if (collision) collisionRetried = true;
+    // La colisión ya queda cubierta por el espaciado de `spacedLoginPost`; los transitorios esperan un poco más.
+    else await new Promise((r) => setTimeout(r, 1_100 * i));
   }
 }
 
