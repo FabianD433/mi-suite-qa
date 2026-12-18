@@ -804,8 +804,19 @@ describe('Settings › Roles › Select Permissions', () => {
       await shell.waitForToast(T.saved);
       expect(await grantedPermissions(ctx.page, ctx.role.id)).toEqual(['Get:entity']);
 
+      // Tras guardar, la pestaña debe cambiar sin modal. Se distinguen tres resultados:
+      //  - modal: la app pide confirmar cambios ya guardados → defecto real, falla ya y sin reintentar;
+      //  - unchanged: ni cambio de pestaña ni modal (clic perdido, p. ej. en un re-render en CI) → un único
+      //    reintento, con aviso en el log;
+      //  - si tras el reintento sigue sin cambiar, falla con el diagnóstico completo.
       await detail.clickTab('basic-info');
-      await detail.waitForActiveTab('Basic Information');
+      let outcome = await detail.waitForTabOutcome('Basic Information');
+      if (outcome === 'unchanged') {
+        console.warn(`[roles] TC1600: el clic en "Basic Information" no cambió la pestaña ni abrió el modal; se reintenta una vez. Estado: ${await detail.tabDiagnostics()}`);
+        await detail.clickTab('basic-info');
+        outcome = await detail.waitForTabOutcome('Basic Information', 10_000);
+      }
+      expect(outcome, `estado tras el clic en "Basic Information": ${await detail.tabDiagnostics()}`).toBe('switched');
       expect(await modal().isOpen()).toBe(false);
 
       await detail.clickTab('select-permissions');

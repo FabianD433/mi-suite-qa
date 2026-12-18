@@ -33,6 +33,7 @@
  */
 import { evalJson, waitUntil, waitUntilClickable, type Page } from '../datascend';
 import { AppShell } from './AppShell';
+import { MODAL_SEL } from './ConfirmModal';
 import { SettingsListPage } from './SettingsListPage';
 
 const HEADER = '[data-testid="layout.main.header"]';
@@ -354,6 +355,9 @@ async function submitWhenEnabled(page: Page, what: string): Promise<void> {
 
 // ── Detalle del rol ──────────────────────────────────────────────────────────────
 
+/** Resultado de pulsar una pestaña del detalle del rol (ver `RoleDetailPage.waitForTabOutcome`). */
+export type TabClickOutcome = 'switched' | 'modal' | 'unchanged';
+
 export class RoleDetailPage {
   static readonly SEL = ROLE_DETAIL_SEL;
 
@@ -385,6 +389,42 @@ export class RoleDetailPage {
 
   async waitForActiveTab(name: string, timeout?: number): Promise<void> {
     await waitUntil(this.page, `document.querySelector('${ROLE_DETAIL_SEL.activeTab}')?.innerText.trim() === ${JSON.stringify(name)}`, timeout);
+  }
+
+  /**
+   * Resultado de pulsar una pestaña: `switched` (la pestaña `name` quedó activa), `modal` (se abrió el modal de
+   * confirmación de salida) o `unchanged` (ninguna de las dos cosas dentro de `timeout`). El modal se comprueba
+   * primero: si aparece, la navegación quedó bloqueada aunque el clic se registrara.
+   */
+  async waitForTabOutcome(name: string, timeout = 5_000): Promise<TabClickOutcome> {
+    const switched = `document.querySelector('${ROLE_DETAIL_SEL.activeTab}')?.innerText.trim() === ${JSON.stringify(name)}`;
+    const modal = `!!document.querySelector('${MODAL_SEL.root}')`;
+    try {
+      await waitUntil(this.page, `(${switched}) || (${modal})`, timeout);
+    } catch {
+      return 'unchanged';
+    }
+    return (await this.page.evaluate<boolean>(modal)) ? 'modal' : 'switched';
+  }
+
+  /**
+   * Estado de la vista para diagnosticar un cambio de pestaña: ruta, cada pestaña con su clase y `aria-selected`, el
+   * modal abierto (título y cuerpo), el indicador de cambios sin guardar y las peticiones registradas en `__reqs`.
+   */
+  async tabDiagnostics(): Promise<string> {
+    return this.page
+      .evaluate<string>(
+        `JSON.stringify({
+          path: location.pathname,
+          tabs: [...document.querySelectorAll('${ROLE_DETAIL_SEL.tabs}')].map(t => [t.innerText.trim(), t.className, t.getAttribute('aria-selected')]),
+          modal: document.querySelector('${MODAL_SEL.root}')
+            ? { title: document.querySelector('${MODAL_SEL.title}')?.innerText.trim() ?? '', body: document.querySelector('${MODAL_SEL.body}')?.innerText.trim() ?? '' }
+            : false,
+          unsaved: document.querySelector('${PERMISSIONS_SEL.unsavedBadge}') ? document.querySelector('${PERMISSIONS_SEL.unsavedText}')?.innerText.trim() ?? '' : null,
+          reqs: (window.__reqs ?? []).map(r => r.method + ' ' + String(r.url).replace(/^https?:\\/\\/[^/]+/, '') + ' ' + r.status),
+        })`,
+      )
+      .catch((e: Error) => `(sin diagnóstico: ${e.message})`);
   }
 
   /** Nombre y descripción del formulario de Basic Information. */
