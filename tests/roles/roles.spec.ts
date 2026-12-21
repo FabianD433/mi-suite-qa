@@ -342,7 +342,7 @@ const allChecked = (s: PermissionSectionState | undefined) => !!s && s.rows.leng
 // ────────────────────────────────────────────────────────────────────────────────
 
 describe('Settings › Roles › Select Permissions', () => {
-  describe('TC1499 – Listado de Roles (solo lectura)', () => {
+  describe('TC1499 – Listado de Roles (solo lectura) @core', () => {
     let page: Page;
 
     beforeAll(async () => {
@@ -545,7 +545,7 @@ describe('Settings › Roles › Select Permissions', () => {
     });
   });
 
-  describe('TC1502 – Acciones globales: Grant System Access, Remove All Permissions y Full Data Access', () => {
+  describe('TC1502 – Acciones globales: Grant System Access, Remove All Permissions y Full Data Access @core @security', () => {
     // Precondición: el rol tiene un permiso guardado, para que "Remove All Permissions" tenga algo que quitar.
     const ctx = useTempRole('tc1502', (page, role) => seedPermission(page, role.id, 'Get', 'entity'));
     let ws: PermissionWorkspace;
@@ -599,7 +599,7 @@ describe('Settings › Roles › Select Permissions', () => {
     });
   });
 
-  describe('TC1503 – Assign All / Revoke All por sección, Save Changes y Cancel', () => {
+  describe('TC1503 – Assign All / Revoke All por sección, Save Changes y Cancel @core @security', () => {
     // Precondición: un permiso guardado fuera de la sección que se modifica, para comprobar que no se toca.
     const ctx = useTempRole('tc1503', (page, role) => seedPermission(page, role.id, 'Get', 'role'));
     let ws: PermissionWorkspace;
@@ -672,7 +672,7 @@ describe('Settings › Roles › Select Permissions', () => {
     });
   });
 
-  describe('TC1600 – Guardia de cambios sin guardar en Select Permissions', () => {
+  describe('TC1600 – Guardia de cambios sin guardar en Select Permissions @core', () => {
     const ctx = useTempRole('tc1600');
     let detail: RoleDetailPage;
     let ws: PermissionWorkspace;

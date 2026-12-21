@@ -221,7 +221,7 @@ async function pickFirstOption(dialog: ReportSectionDialog, selector: string, wh
 // Casos
 // ────────────────────────────────────────────────────────────────────────────────
 
-describe.skipIf(!fixture)('Settings › Reports (Report Builder)', () => {
+describe.skipIf(!fixture)('Settings › Reports (Report Builder) @core @reports-critical', () => {
   it('muestra el listado con título, "Add report", columnas y menú ⋮ (View / Edit / Duplicate / Delete)', async () => {
     const list = new ReportsListPage(page);
     await list.goto();

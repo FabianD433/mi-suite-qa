@@ -16,7 +16,7 @@ afterAll(async () => {
   await b?.stop();
 });
 
-describe('Login', () => {
+describe('Login @core', () => {
   it('@smoke inicia sesión con credenciales válidas y redirige al dashboard', async () => {
     const { page } = await newIsolatedPage(b);
     await new LoginPage(page).login();

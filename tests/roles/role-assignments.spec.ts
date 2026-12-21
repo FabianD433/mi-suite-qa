@@ -265,7 +265,7 @@ describe('Settings › Roles › pestañas de asignación (rol temporal por API)
     });
   });
 
-  describe('Select Users', () => {
+  describe('Select Users @core', () => {
     it('muestra la tabla de usuarios con la cuenta de QA sin marcar', async () => {
       const { tab } = await openAssignments(page, assignRole.id, 'users');
       expect((await tab.columnHeaders()).filter(Boolean)).toEqual(COLUMNS.users);
@@ -277,7 +277,7 @@ describe('Settings › Roles › pestañas de asignación (rol temporal por API)
   });
 });
 
-describe('Settings › Roles › CRUD por UI', () => {
+describe('Settings › Roles › CRUD por UI @core', () => {
   const role = {
     name: `${TEMP_PREFIX}ui_${stamp}`,
     description: `QA E2E role created by UI ${stamp}`,

@@ -8,8 +8,8 @@ on:
   schedule:
     # 08:00 UTC = 02:00 en Costa Rica (UTC-6, sin horario de verano)
     - cron: '0 8 * * *'
-  # Ejecución manual con selector de ambiente y modo. push/schedule no tienen inputs:
-  # corren `full` contra `qaregression` (ver los `|| 'qaregression'` / `|| 'full'` de abajo).
+  # Ejecución manual con selector de ambiente y suite. push/schedule no tienen inputs y corren contra `qaregression`:
+  #   push a main → `core` · schedule → `nightly` (ver SUITE_MODE abajo y docs/TEST_SUITES_STRATEGY.md).
   workflow_dispatch:
     inputs:
       environment:
@@ -18,10 +18,10 @@ on:
         options: [qaregression, qa2, qa3]
         default: qaregression
       suite_mode:
-        description: 'Modo de ejecución (full = regresión completa, smoke = verificación rápida post-deploy)'
+        description: 'Suite: smoke (post-deploy, ≤5 min) · api-critical (≤2 min) · core (regresión compacta) · reports-critical · nightly (completa + @studio-schema)'
         type: choice
-        options: [full, smoke]
-        default: full
+        options: [smoke, api-critical, core, reports-critical, nightly]
+        default: core
 
 # Las suites comparten la cuenta de QA de cada ambiente: nunca dos ejecuciones a la vez sobre el mismo.
 concurrency:
@@ -39,7 +39,10 @@ jobs:
       CI: 'true'
       HEADLESS: 'true'
       TARGET_ENV: ${{ github.event.inputs.environment || 'qaregression' }}
-      SUITE_MODE: ${{ github.event.inputs.suite_mode || 'full' }}
+      # Suite a correr: la elegida a mano, `nightly` en el cron y `core` en push a main.
+      SUITE_MODE: ${{ github.event.inputs.suite_mode || (github.event_name == 'schedule' && 'nightly' || 'core') }}
+      # @studio-schema (crea y borra entidades) solo en nightly; además studio.spec solo corre contra qaregression.
+      DATASCEND_ALLOW_SCHEMA_CHANGES: ${{ (github.event.inputs.suite_mode || (github.event_name == 'schedule' && 'nightly' || 'core')) == 'nightly' && 'true' || 'false' }}
       # qaregression (por defecto en push/schedule/manual) y qa3 usan su URL fija. qa2 conserva la variable de
       # repositorio DATASCEND_BASE_URL si existe: así una variable heredada que apunte a qa2 no desvía QA Regression.
       # Los tres ambientes comparten los mismos secrets DATASCEND_EMAIL / DATASCEND_PASSWORD.
@@ -110,7 +113,15 @@ jobs:
       # Cada suite mide su duración real (reloj de pared) y la publica como output del paso, también
       # cuando falla: `set +e` deja terminar Vitest y luego se sale con su código original.
       # VITEST_JSON_FILE activa el JSON de resultados (tests/support/ci-results-reporter.ts) junto al HTML.
-      # SUITE_MODE=smoke agrega `-t "@smoke"`: solo corren los casos etiquetados (pack rápido post-deploy).
+      # Cada modo usa los scripts de package.json (filtros `-t` por tag; ver docs/TEST_SUITES_STRATEGY.md):
+      #   modo              API (tests/APIs)                 E2E
+      #   smoke             test:smoke:api                   test:smoke:e2e
+      #   api-critical      test:api-critical                (no aplica: se omite)
+      #   core              test:api-critical                test:core (incluye @smoke)
+      #   reports-critical  test:reports-critical            test:reports-critical
+      #   nightly           test:nightly (todo)              test:nightly (todo, con @studio-schema)
+      # Los `it.fails` (defectos conocidos) no bloquean: pasan mientras el defecto exista y el resumen los cuenta
+      # como "Expected fail". Ningún `it.fails` lleva @smoke.
       - name: Tests de API (tests/APIs)
         id: api
         env:
@@ -118,24 +129,39 @@ jobs:
           VITEST_JSON_FILE: reports/api/results.json
         run: |
           start=$(date +%s)
-          filter=(); [ "$SUITE_MODE" = smoke ] && filter=(-t "@smoke")
+          case "$SUITE_MODE" in
+            smoke)            cmd=(npm run test:smoke:api) ;;
+            api-critical|core) cmd=(npm run test:api-critical) ;;
+            reports-critical) cmd=(npm run test:reports-critical -- tests/APIs --passWithNoTests) ;;
+            nightly)          cmd=(npm run test:nightly -- tests/APIs) ;;
+            *) echo "::error::SUITE_MODE desconocido: $SUITE_MODE"; exit 2 ;;
+          esac
+          echo "Suite $SUITE_MODE (API): ${cmd[*]}"
           set +e
-          npx vitest run tests/APIs "${filter[@]}"
+          "${cmd[@]}"
           rc=$?
           echo "duration=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit $rc
 
       - name: Tests E2E (headless, en serie)
         id: e2e
-        if: ${{ !cancelled() && steps.api.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.api.outcome != 'skipped' && env.SUITE_MODE != 'api-critical' }}
         env:
           VITEST_HTML_DIR: reports/e2e
           VITEST_JSON_FILE: reports/e2e/results.json
         run: |
           start=$(date +%s)
-          filter=(); [ "$SUITE_MODE" = smoke ] && filter=(-t "@smoke")
+          e2e=(--exclude "tests/APIs/**")
+          case "$SUITE_MODE" in
+            smoke)            cmd=(npm run test:smoke:e2e) ;;
+            core)             cmd=(npm run test:core -- "${e2e[@]}") ;;
+            reports-critical) cmd=(npm run test:reports-critical -- "${e2e[@]}" --passWithNoTests) ;;
+            nightly)          cmd=(npm run test:nightly -- "${e2e[@]}") ;;
+            *) echo "::error::SUITE_MODE desconocido para E2E: $SUITE_MODE"; exit 2 ;;
+          esac
+          echo "Suite $SUITE_MODE (E2E): ${cmd[*]}"
           set +e
-          npx vitest run --no-file-parallelism --exclude "tests/APIs/**" "${filter[@]}"
+          "${cmd[@]}"
           rc=$?
           echo "duration=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           exit $rc
@@ -173,7 +199,10 @@ jobs:
           const suites = [
             { name: 'API', file: 'reports/api/results.json', outcome: env.API_OUTCOME, duration: env.API_DURATION },
             { name: 'E2E', file: 'reports/e2e/results.json', outcome: env.E2E_OUTCOME, duration: env.E2E_DURATION },
-          ].map((s) => ({ ...s, results: read(s.file) }));
+          ]
+            // En modo api-critical el paso E2E no aplica: no se cuenta como corrida incompleta.
+            .filter((s) => !(s.name === 'E2E' && env.SUITE_MODE === 'api-critical'))
+            .map((s) => ({ ...s, results: read(s.file) }));
 
           const total = { executed: 0, passed: 0, failed: 0, expectedFail: 0, skipped: 0, seconds: 0 };
           const failures = [];
@@ -203,7 +232,14 @@ jobs:
           let host = env.DATASCEND_BASE_URL || 'https://qaregression.datascend.net';
           try { host = new URL(host).host; } catch {}
           const envLabel = (env.TARGET_ENV || 'qaregression').toUpperCase();
-          const modeLabel = (env.SUITE_MODE || 'full').toUpperCase();
+          const modeLabel = (env.SUITE_MODE || 'core').toUpperCase();
+          const modeDesc = {
+            SMOKE: ' (solo casos `@smoke`)',
+            'API-CRITICAL': ' (solo API: `@api-critical`)',
+            CORE: ' (API `@api-critical` + E2E `@smoke` + `@core`)',
+            'REPORTS-CRITICAL': ' (solo casos `@reports-critical`)',
+            NIGHTLY: ' (regresión completa' + (env.DATASCEND_ALLOW_SCHEMA_CHANGES === 'true' ? ', con `@studio-schema`)' : ')'),
+          }[modeLabel] ?? '';
 
           const out = [
             '## Resumen ejecutivo QA · ' + envLabel + ' · ' + modeLabel + ' — ' + headline,
@@ -214,7 +250,7 @@ jobs:
             '| Commit | [`' + sha.slice(0, 7) + '`](' + repoUrl + '/commit/' + sha + ') en `' + env.GITHUB_REF_NAME + '` |',
             '| Disparador | ' + env.GITHUB_EVENT_NAME + ' · [corrida #' + env.GITHUB_RUN_NUMBER + '](' + repoUrl + '/actions/runs/' + env.GITHUB_RUN_ID + ') |',
             '| Ambiente | **' + envLabel + '** (`' + host + '`) |',
-            '| Modo | **' + modeLabel + '**' + (modeLabel === 'SMOKE' ? ' (solo casos `@smoke`)' : ' (regresión completa)') + ' |',
+            '| Modo | **' + modeLabel + '**' + modeDesc + ' |',
             '',
             '| Suite (' + envLabel + ' · ' + modeLabel + ') | Ejecutados | Passed | Failed | Expected fail (`it.fails`) | Skipped | Duración real | Estado |',
             '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |',

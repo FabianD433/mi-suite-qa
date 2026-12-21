@@ -358,7 +358,7 @@ async function lastBody<T>(method: string, url: RegExp): Promise<T> {
 // Casos
 // ────────────────────────────────────────────────────────────────────────────────
 
-describe.skipIf(!ENABLED)('Studio › entidad temporal y uso final (QAA Test Case)', () => {
+describe.skipIf(!ENABLED)('Studio › entidad temporal y uso final (QAA Test Case) @core @studio-schema', () => {
   // DA-556
   it(`crea ${ENT.name} con el asistente "Add Internal Entity" (Name / Label → Attributes)`, async () => {
     const studio = new StudioPage(page);
@@ -489,7 +489,7 @@ describe.skipIf(!ENABLED)('Studio › entidad temporal y uso final (QAA Test Cas
   }, 180_000);
 
   // DA-546
-  it(`Relaciones: many-to-one ${ENT.name} → ${REL.name} se guarda y persiste en ambas entidades`, async () => {
+  it(`@relations Relaciones: many-to-one ${ENT.name} → ${REL.name} se guarda y persiste en ambas entidades`, async () => {
     expect(relId, `requiere la entidad ${REL.name} del beforeAll`).toMatch(UUID);
     const panel = await openEntityPanel();
     expect(await panel.relations()).toEqual([]);
@@ -536,7 +536,7 @@ describe.skipIf(!ENABLED)('Studio › entidad temporal y uso final (QAA Test Cas
   }, 180_000);
 
   // DA-1436
-  it(`Permisos parciales desde Studio: ${ROLE_ACTIONS.join(' / ')} para ${ROLE_NAME}`, async () => {
+  it(`@security Permisos parciales desde Studio: ${ROLE_ACTIONS.join(' / ')} para ${ROLE_NAME}`, async () => {
     expect(role.id, `requiere el rol ${ROLE_NAME} del beforeAll`).toMatch(UUID);
     expect(await activePermissions(page, entId, ROLE_NAME), 'una entidad nueva no tiene permisos').toEqual([]);
     const panel = await openEntityPanel();

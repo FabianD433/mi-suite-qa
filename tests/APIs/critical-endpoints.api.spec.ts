@@ -324,7 +324,7 @@ afterAll(async () => {
 // P0 · Autenticación
 // ════════════════════════════════════════════════════════════════════════════════
 
-describe('P0 · Autenticación (POST /users/login, /refresh, /logout)', () => {
+describe('P0 · Autenticación (POST /users/login, /refresh, /logout) @api-critical', () => {
   it('@smoke login válido devuelve 200 con access/refresh token Bearer y cookie segura', async () => {
     const res = await login();
     expect(res.status).toBe(200);
@@ -424,7 +424,7 @@ describe('P0 · Autenticación (POST /users/login, /refresh, /logout)', () => {
 // P0 · Perfil y permisos
 // ════════════════════════════════════════════════════════════════════════════════
 
-describe('P0 · Perfil y permisos', () => {
+describe('P0 · Perfil y permisos @api-critical', () => {
   it('@smoke GET /users/me devuelve el usuario autenticado con sus permisos y sin datos sensibles', async () => {
     const res = await get('/api/v1/users/me');
     expect(res.status).toBe(200);
@@ -490,7 +490,7 @@ describe('P0 · Perfil y permisos', () => {
 // P0 · Consultas con paginación y filtros (solo lectura)
 // ════════════════════════════════════════════════════════════════════════════════
 
-describe('P0 · Paginación y filtros', () => {
+describe('P0 · Paginación y filtros @api-critical', () => {
   it('GET /roles: páginas consecutivas sin solapamiento y metadatos coherentes', async () => {
     const p1 = await get('/api/v1/roles/?limit=2&page=1');
     const p2 = await get('/api/v1/roles/?limit=2&page=2');
@@ -555,7 +555,7 @@ describe('P0 · Paginación y filtros', () => {
 
   // El query param `?type=` no filtra (QA2 y QA Regression devuelven todos los workflows); solo pasaba en QA2
   // porque allí todos son Basic. El filtro real es el genérico key/operator/value, como en los demás listados.
-  it('GET /workflow: paginación y filtro por type', async () => {
+  it('@smoke GET /workflow: paginación y filtro por type', async () => {
     const all = await get('/api/v1/workflow?limit=1&page=1');
     expect(all.status).toBe(200);
     let matched = 0;
@@ -570,7 +570,7 @@ describe('P0 · Paginación y filtros', () => {
     expect(matched, 'Basic + Entity cubren todos los workflows').toBe(all.json.pagination.recordsTotal);
   });
 
-  it('GET /entities: lista de entidades de la versión activa', async () => {
+  it('@smoke GET /entities: lista de entidades de la versión activa', async () => {
     const res = await get('/api/v1/entities/?version=active');
     expect(res.status).toBe(200);
     expect(res.json.data.length).toBeGreaterThan(0);
@@ -629,7 +629,7 @@ async function expectRejectedWithoutData(path: string, token: string | null): Pr
   expect(empty, `no debe devolver datos (data: ${JSON.stringify(data)?.slice(0, 120)})`).toBe(true);
 }
 
-describe('P0 · Requests sin token son rechazados', () => {
+describe('P0 · Requests sin token son rechazados @api-critical @security', () => {
   describe.each(NO_AUTH_VARIANTS)('%s', (_variant, token) => {
     it.each(PROTECTED_GETS)('GET %s → 401/403 sin datos', async (path) => {
       await expectRejectedWithoutData(path, token);
@@ -678,7 +678,7 @@ describe('P0 · Requests sin token son rechazados', () => {
 // P0 · Validación de datos inválidos (400/422)
 // ════════════════════════════════════════════════════════════════════════════════
 
-describe('P0 · Validación de datos inválidos', () => {
+describe('P0 · Validación de datos inválidos @api-critical', () => {
   it.each([
     ['body vacío', {}],
     ['sin item', { description: `${RUN} sin item` }],
@@ -782,7 +782,7 @@ describe('P0 · Validación de datos inválidos', () => {
 // P0 · Ciclos CRUD sobre recursos temporales qa_api_*
 // ════════════════════════════════════════════════════════════════════════════════
 
-describe('P0 · CRUD sobre recursos temporales (qa_api_*)', () => {
+describe('P0 · CRUD sobre recursos temporales (qa_api_*) @api-critical', () => {
   it('Role: POST → GET → PUT → filtro → DELETE → 404', async () => {
     const name = `${RUN}_role`;
     let id = '';
@@ -844,7 +844,7 @@ describe('P0 · CRUD sobre recursos temporales (qa_api_*)', () => {
     }
   });
 
-  it('Registro de entidad: POST → GET → filtro → PATCH (filter[id] propio) → DELETE → 404', async () => {
+  it('@smoke Registro de entidad: POST → GET → filtro → PATCH (filter[id] propio) → DELETE → 404', async () => {
     const name = `${RUN}_record`;
     let id = '';
     try {

@@ -12,6 +12,13 @@
     "test:smoke": "vitest run -t \"@smoke\"",
     "test:smoke:api": "vitest run tests/APIs/ -t \"@smoke\"",
     "test:smoke:e2e": "vitest run --exclude \"tests/APIs/**\" -t \"@smoke\"",
+    "test:core": "vitest run --no-file-parallelism -t \"@smoke|@core\"",
+    "test:api-critical": "vitest run tests/APIs -t \"@api-critical\"",
+    "test:reports-critical": "vitest run --no-file-parallelism -t \"@reports-critical\"",
+    "test:relations": "vitest run --no-file-parallelism -t \"@relations\"",
+    "test:security": "vitest run --no-file-parallelism -t \"@security\"",
+    "test:studio-schema": "vitest run --no-file-parallelism -t \"@studio-schema\"",
+    "test:nightly": "vitest run --no-file-parallelism",
     "report": "vite preview --outDir reports"
   },
   "keywords": [],

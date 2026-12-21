@@ -210,7 +210,7 @@ async function waitForMutation(page: Page, method: string, url: RegExp): Promise
 // ────────────────────────────────────────────────────────────────────────────────
 
 describe('Notifications', () => {
-  describe('TC1186 – Icono de notificaciones visible', () => {
+  describe('TC1186 – Icono de notificaciones visible @core', () => {
     let page: Page;
 
     beforeAll(async () => {
@@ -237,7 +237,7 @@ describe('Notifications', () => {
     });
   });
 
-  describe('TC1187 / TC1188 – Drawer: apertura, carga vía API y cierre', () => {
+  describe('TC1187 / TC1188 – Drawer: apertura, carga vía API y cierre @core', () => {
     let page: Page;
     let drawer: NotificationsDrawer;
     let before: LayoutState;
@@ -440,7 +440,7 @@ describe('Notifications', () => {
   // ────────────────────────────────────────────────────────────────────────────────
 
   describe(`Acciones sobre notificaciones (${DESTRUCTIVE ? 'backend REAL' : 'peticiones interceptadas'})`, () => {
-    describe('TC1189 – Marcar una notificación como leída (Dismiss)', () => {
+    describe('TC1189 – Marcar una notificación como leída (Dismiss) @core', () => {
       it('Dismiss envía PUT /notifications/{id}/read y el ítem pasa de no leído a leído', async (ctx) => {
         const page = await onDashboard();
         const drawer = new NotificationsDrawer(page);
@@ -477,7 +477,7 @@ describe('Notifications', () => {
       });
     });
 
-    describe('TC1190 – Eliminar una notificación', () => {
+    describe('TC1190 – Eliminar una notificación @core', () => {
       it('la papelera pide confirmación, envía DELETE y muestra "Notification deleted successfully"', async () => {
         const page = await onDashboard();
         const drawer = new NotificationsDrawer(page);
@@ -645,7 +645,7 @@ describe('Notifications', () => {
       }
     }
 
-    it('TC1353 – la notificación muestra entidad, valor "List As" del registro y el usuario que actuó', async () => {
+    it('@core TC1353 – la notificación muestra entidad, valor "List As" del registro y el usuario que actuó', async () => {
       const since = Date.now();
       const listAs = `qa-notif-${since}`;
 

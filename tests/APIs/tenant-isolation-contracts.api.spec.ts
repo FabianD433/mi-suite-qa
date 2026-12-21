@@ -223,7 +223,7 @@ afterAll(async () => {
 // Grupo 1 · Contratos Zod
 // ════════════════════════════════════════════════════════════════════════════════
 
-describe('Contratos · validación estricta con Zod', () => {
+describe('Contratos · validación estricta con Zod @api-critical', () => {
   // `tag` agrega `@smoke` solo al listado de usuarios (pack rápido: npm run test:smoke).
   it.each([
     { tag: '@smoke', path: '/api/v1/users?limit=10', schema: UsersListSchema },
@@ -283,7 +283,7 @@ interface EntityPermission {
   active: boolean;
 }
 
-describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B)', () => {
+describe('OWASP API1 · aislamiento entre dominios (Tenant A vs Tenant B) @api-critical @security', () => {
   let domainA: Domain;
   let domainB: Domain;
   let userA: TempUser;

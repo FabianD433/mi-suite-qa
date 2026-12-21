@@ -152,7 +152,7 @@ async function listWithDomain(p: Page): Promise<DomainsPage> {
 // Casos
 // ────────────────────────────────────────────────────────────────────────────────
 
-describe('Settings › Domains', () => {
+describe('Settings › Domains @core', () => {
   it('muestra el listado de dominios con sus columnas y el botón "Add Domain"', async () => {
     const list = new DomainsPage(page);
     await list.goto();

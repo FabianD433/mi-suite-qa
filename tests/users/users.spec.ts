@@ -582,7 +582,7 @@ async function attemptLogin(email: string, password: string): Promise<LoginAttem
 // ────────────────────────────────────────────────────────────────────────────────
 
 describe('Settings › Users', () => {
-  describe('TC1527 – Pantalla Users', () => {
+  describe('TC1527 – Pantalla Users @core', () => {
     let page: Page;
     let list: UsersListPage;
 
@@ -651,7 +651,7 @@ describe('Settings › Users', () => {
     });
   });
 
-  describe('TC1528 – Filtro por Email', () => {
+  describe('TC1528 – Filtro por Email @core', () => {
     let page: Page;
     let list: UsersListPage;
     let all: ApiUser[];
@@ -775,7 +775,7 @@ describe('Settings › Users', () => {
   // Ciclo de vida con usuarios temporales (se borran en afterAll)
   // ────────────────────────────────────────────────────────────────────────────────
 
-  describe('Ciclo de vida de un usuario temporal', () => {
+  describe('Ciclo de vida de un usuario temporal @core', () => {
     let admin: Page;
     let list: UsersListPage;
     let userA: TempUser | undefined;
@@ -967,7 +967,7 @@ describe('Settings › Users', () => {
       }, NOTIFY_MAX_WAIT_MS + 60_000);
     });
 
-    describe('TC1525 – Inactivación segura y reactivación', () => {
+    describe('TC1525 – Inactivación segura y reactivación @security', () => {
       let user: TempUser;
 
       beforeAll(async () => {

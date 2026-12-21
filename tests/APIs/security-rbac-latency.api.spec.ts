@@ -211,7 +211,7 @@ describe('Performance smoke · latencia base de GET autenticados', () => {
 
 const HUGE_PAGE_ENDPOINTS = [`/api/v1/users/?limit=${HUGE_LIMIT}&page=1`, `/api/v1/workflow?limit=${HUGE_LIMIT}&page=1`];
 
-describe(`OWASP API4 · limit=${HUGE_LIMIT}`, () => {
+describe(`OWASP API4 · limit=${HUGE_LIMIT} @security`, () => {
   it.each(HUGE_PAGE_ENDPOINTS)('GET %s no provoca 5xx ni expone SQL', async (path) => {
     const res = await get(path);
     expect(bodyText(res), 'sin SQL ni errores internos').not.toMatch(LEAK);
@@ -241,7 +241,7 @@ interface Role {
   isAdmin: boolean;
 }
 
-describe('OWASP API1/API5 · usuario de mínimo privilegio', () => {
+describe('OWASP API1/API5 · usuario de mínimo privilegio @api-critical @security', () => {
   let lowRole: Role;
   let adminRole: Role;
   let low: TempUser;

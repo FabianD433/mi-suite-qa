@@ -83,7 +83,7 @@ describe('Settings › Profile Preferences', () => {
     );
   });
 
-  describe('TC1581 – Persistencia en servidor y sincronización entre dispositivos', () => {
+  describe('TC1581 – Persistencia en servidor y sincronización entre dispositivos @core', () => {
     const target = { language: 'en', timeZone: 'Europe/London', darkMode: true } as const;
 
     it('guarda English, Europe/London y Dark Mode con toast de confirmación', async () => {
@@ -252,7 +252,7 @@ describe('Settings › Profile Preferences', () => {
     });
   });
 
-  describe('TC1584 – Selector de zona horaria con búsqueda y formato', () => {
+  describe('TC1584 – Selector de zona horaria con búsqueda y formato @core', () => {
     let page: Page;
     const LABEL_FORMAT = /^[A-Za-z_]+(\/[A-Za-z0-9_+\-]+)* \(UTC[+-]\d{2}:\d{2}\)$/;
 
@@ -261,7 +261,7 @@ describe('Settings › Profile Preferences', () => {
       await openProfile(page);
     });
 
-    it('@smoke todas las entradas muestran "IANA/Zona (UTC±HH:MM)"', async () => {
+    it('todas las entradas muestran "IANA/Zona (UTC±HH:MM)"', async () => {
       const all = await searchTimeZones(page, '');
       expect(all.length).toBeGreaterThan(300);
       expect(all.filter((l) => !LABEL_FORMAT.test(l))).toEqual([]);

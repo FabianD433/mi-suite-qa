@@ -196,7 +196,7 @@ const byName = <T extends { name: string }>(rows: T[]) => [...rows].sort((a, z) 
 // Casos
 // ────────────────────────────────────────────────────────────────────────────────
 
-describe('Settings › Categories', () => {
+describe('Settings › Categories @core', () => {
   it('muestra el listado con sus columnas, "Add Category", paginación y menú ⋮ con Edit / Delete', async () => {
     const list = new CategoriesPage(page);
     await list.goto();

@@ -55,7 +55,7 @@ const TRACK_XHR = `(() => {
 })()`;
 
 describe('Dashboard › Logout', () => {
-  describe('TC1424 – Happy Path: flujo de cierre de sesión', () => {
+  describe('TC1424 – Happy Path: flujo de cierre de sesión @core', () => {
     let page: Page;
     let shell: AppShell;
     let tokenBeforeLogout: string;
