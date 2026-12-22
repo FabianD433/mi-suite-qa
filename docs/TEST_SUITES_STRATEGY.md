@@ -287,6 +287,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 
 - **Todos los `it.fails` y la regresión completa.** El resumen de CI los muestra como "expected fail".
 - **`@studio-schema`:** crear o borrar entidades y relaciones, el editor de layouts (TR1488–1492, TR1546–1549) y las validaciones de Studio. Solo en qaregression, por el riesgo de BUG-12 y por los cambios de esquema.
+- **Workflows ampliado (Fase 7):** ciclo de vida, disparo por alta de registro, validaciones, permisos, editor y duplicado (ver la tabla de Fase 7).
 - **Workflows completo:** nodos Schedule, String Template, Advanced Filter, Record Selector, Map y Role Manager (TR1300–1304, TR1366, TR1372–1376, TR1455–1467, TR1514–1517).
 - **Reports pesados o visuales:** más de 1M de filas (TR1578), concurrencia y cancelación (TR1577/1579), mapeo de colores (TR1471–1475), arrastrar widgets (TR1512), scroll de dropdowns (TR1133).
 - **Paginación, orden y "rows per page"** en Roles, Domains y Users (TR1006–1013, TR1273, TR1031, TR0642, TC1526).
@@ -311,6 +312,23 @@ Archivo: `tests/entities/entities-extended.spec.ts`. Sin tags, así que solo cor
 | EXT-API-01 | API | Registros: páginas ordenadas y filtradas, página fuera de rango y parámetros inválidos (400 sin SQL) | Existe | 1 s |
 | EXT-API-02 | API | `GET /entities/?version=active&limit=1&page=1` devuelve 200 | `it.fails`: BUG-12, punto 3 (hoy 500) | < 1 s |
 
+### Fase 7: Workflows ampliado (2026-12-22)
+
+Archivo: `tests/workflows/workflows-extended.spec.ts`. Sin tags, así que solo corre en nightly. No cambia el esquema ni depende de self-relations. Usa datos temporales `qa_e2e_wf_*`, y cada workflow activo lleva un filtro por el título de su propio registro para no reaccionar a datos ajenos. Verificado solo en qaregression: 7 pasan y 1 es fallo esperado, en ~75 s.
+
+| ID | Tipo | Qué valida | Estado | Tiempo |
+|---|---|---|---|---|
+| WF-API-01 | API | Crear, leer, editar y borrar un workflow básico; la definición persiste | Existe | 2 s |
+| WF-API-02 | API | "Record Created" (after) actualiza el registro que cumple el filtro; desactivado no se ejecuta | Existe | 5 s |
+| WF-API-03 | API | "Record Created" (before) + "Throw Error" impide el alta con el status y el mensaje configurados | Existe | 2 s |
+| WF-API-04 | API | 7 definiciones inválidas responden 400, sin errores internos y sin crear nada | Existe | 1 s |
+| WF-API-05 | API | Un `type` fuera del enum responde 400 | `it.fails`: BUG-14 (hoy 500) | < 1 s |
+| WF-API-06 | API | Un usuario sin roles recibe 403 al leer, crear, editar, duplicar y borrar | Existe | 4 s |
+| WF-UI-01 | UI | El editor exige disparador, End Node y nombre; renombrar, activar y filtrar el listado | Existe | 22 s |
+| TR1354 | UI | "Duplicate" exige un nombre y crea una copia inactiva con la misma definición | Existe | 11 s |
+
+Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR1518, §4.3) siguen pendientes.
+
 ---
 
 ## 6. Estado de implementación: paso 1 (2026-12-21)
@@ -331,6 +349,7 @@ Archivo: `tests/entities/entities-extended.spec.ts`. Sin tags, así que solo cor
 | `domains/domains.spec.ts` | `Settings › Domains` | `@core` |
 | `entities/entities.spec.ts` | Bloque completo | `@core`; además `@smoke` en TR0857 y `@security` en TR0872 |
 | `entities/entities-extended.spec.ts` | Bloque completo (Fase 6, 2026-12-22) | nightly |
+| `workflows/workflows-extended.spec.ts` | Los 2 bloques (Fase 7, 2026-12-22) | nightly |
 | `categories/categories.spec.ts` | Los 2 bloques | `@core`; además `@security` en TR1102 |
 | `notifications/notifications.spec.ts` | TC1186, TC1187/1188, TC1189, TC1190 | `@core` |
 | | TC1353 (bloque User B) | `@core` |
@@ -398,7 +417,7 @@ Archivo: `tests/entities/entities-extended.spec.ts`. Sin tags, así que solo cor
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 46 | 22 | 24 | 2 |
 | `@studio-schema` | 9 | 0 | 9 | 0 |
-| Sin tag (solo nightly) | 62 | — | — | — |
+| Sin tag (solo nightly) | 70 | — | — | — |
 
 **Cómo se contó:** `vitest list` omite los tests que quedan dentro de un `describe.skipIf(...)` en esta versión, aunque la condición sea falsa. Esto pasa con `reports.spec` (8), `studio.spec` (9) y el bloque de User B de notifications. Esos bloques se contaron sobre el código y se sumaron al resultado de `vitest list`. Al ejecutarse, cada bloque corre solo si se cumple su gate: el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 

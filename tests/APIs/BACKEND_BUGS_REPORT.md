@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay cinco hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
+Además hay seis hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -431,6 +431,49 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/users-data/<id
 - Confirmar si el cupo de licencia cuenta solo usuarios activos. Si cuenta también inactivos, la inactivación no basta y hay que borrarlos en backend.
 
 **Mitigación en la suite** (aplicada en `tests/support/userFixtures.ts`, `deleteOrInactivateUser`): en los `afterAll`, si el `DELETE ?force=true` no responde 200 o el usuario sigue existiendo, inactivarlo con `?force=false` para no consumir cupo, y avisar en el log.
+
+### BUG-14 — `POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID (Media)
+
+Detectado en QA Regression el 2026-12-22 al desarrollar `tests/workflows/workflows-extended.spec.ts`. No se ha probado en otros ambientes.
+
+**Síntoma:** con un body por lo demás válido, estos dos valores provocan un `500` en vez de un `400`. Se reprodujo en todos los intentos; el mismo body con `type: "Basic"` y un `id` UUID responde `201`.
+
+| Caso | Valor enviado | Esperado | Actual |
+|---|---|---|---|
+| BUG-14a | `type: "QaInvalid"` (el OpenAPI declara el enum `Basic` \| `Entity`) | `400` indicando el campo inválido | `500` |
+| BUG-14b | `id: "no-uuid"` | `400`, o ignorar el valor, porque el backend genera su propio id | `500` |
+
+El body del `500` es genérico y no filtra SQL. No se crea ningún workflow:
+
+```json
+{"error":true,"status":500,"message":"status_messages.internal_server_error","errors":["network.internal_server_error"]}
+```
+
+**Causa probable** (sin acceso al backend; a confirmar): el endpoint valida el nombre, los nodos y las aristas (para esos casos responde `400`), pero no `type` ni `id`, y el valor inválido falla más adelante, posiblemente en la base de datos.
+
+**Impacto:** el cliente no puede saber qué campo corregir, y un error de entrada se registra como un fallo del servidor.
+
+**Reproducción** (no crea datos mientras el defecto exista; si se corrige, responde `400`):
+
+```bash
+BASE=https://qaregression.datascend.net
+ENTITY=<id de una entidad interna>
+curl -s -X POST "$BASE/api/v1/workflow" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{
+  "name": "qa_e2e_wf_bug14", "type": "QaInvalid", "active": false,
+  "createdAt": "2026-12-22T00:00:00.000Z", "updatedAt": "2026-12-22T00:00:00.000Z",
+  "nodes": [
+    {"id": "1", "type": "RecordCreated", "position": {"x": 0, "y": 0}, "data": {"entity": "'"$ENTITY"'", "hook": "after"}},
+    {"id": "9", "type": "EndNode", "position": {"x": 300, "y": 0}, "data": {}}
+  ],
+  "edges": [{"id": "e1", "source": "1", "sourceHandle": "record", "target": "9", "targetHandle": "end"}]
+}'
+# Actual: 500 internal_server_error (esperado: 400)
+# BUG-14b: mismo body con "type": "Basic" y "id": "no-uuid"
+```
+
+**Recomendación:** validar `type` contra el enum y `id` como UUID (o descartarlo) junto con las demás validaciones, y responder `400` con el campo afectado.
+
+**En la suite:** BUG-14a está cubierto por `WF-API-05` (`it.fails`, solo en nightly). BUG-14b no tiene test.
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 
