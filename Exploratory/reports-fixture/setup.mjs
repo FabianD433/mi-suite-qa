@@ -1,5 +1,6 @@
 // Fixture estable de Reports en qaregression (idempotente: reutiliza lo que ya exista, nunca duplica).
-//   node Exploratory/reports-fixture/setup.mjs
+//   DATASCEND_ALLOW_SCHEMA_CHANGES=true node Exploratory/reports-fixture/setup.mjs
+// Sin DATASCEND_ALLOW_SCHEMA_CHANGES=true no crea la entidad ni las relaciones: se detiene antes de cambiar el esquema.
 // Crea/reutiliza: entidad QA Report Person (+ father/mother many-to-one self, Hierarchy ON), rol QA Report OwnOnly,
 // usuario OwnOnly (credenciales a .env: QA_OWN_EMAIL / QA_OWN_PASS) y reporte QA Report Fixture (LEFT @2 father, @3 mother).
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,12 +23,15 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const must = (r, what, ok = [200, 201]) => { if (!ok.includes(r.status)) throw new Error(`${what} → ${r.status} ${r.text?.slice(0, 300)}`); return r; };
 const admin = client(await login(), { domain: DOMAIN });
 const actions = { created: [], reused: [] };
+const SCHEMA_OK = [process.env.DATASCEND_ALLOW_SCHEMA_CHANGES, ENV.DATASCEND_ALLOW_SCHEMA_CHANGES].find((v) => v !== undefined) === 'true';
+const requireSchemaGate = (what) => { if (!SCHEMA_OK) throw new Error(`${what} cambia el esquema: ejecutar con DATASCEND_ALLOW_SCHEMA_CHANGES=true`); };
 const mark = (kind, id, created) => (created ? actions.created : actions.reused).push(`${kind}:${id}`);
 
 // ── 1. Entidad ────────────────────────────────────────────────────────────────────────────────
 const findEntity = async () => ((await admin.get('/entities/?version=active')).json?.data ?? []).find((e) => e.objectName === ENTITY.name);
 let ent = await findEntity();
 if (!ent) {
+  requireSchemaGate('Crear la entidad');
   log('POST entidad (BUG-12: puede tardar ~125 s y acabar en 524; se espera hasta el final)');
   const body = {
     object_name: ENTITY.name, object_label: ENTITY.label, listAs: ['name'],
@@ -52,6 +56,7 @@ log('entidad OK', P);
 // ── 1b. Auto-relaciones many-to-one con Hierarchy (acyclic) ───────────────────────────────────
 const missing = RELS.filter((r) => !(ent.relationships ?? []).some((x) => x.localName === r.localName));
 if (missing.length) {
+  requireSchemaGate(`Crear las relaciones ${missing.map((r) => r.localName).join(', ')}`);
   const relationships = missing.map((r) => ({
     operation: 'add',
     data: { relationName: `${P}.${r.localName}_${P}.id`, relationshipType: 'many-to-one', lEntity: P, lKey: r.localName, localName: r.localName, label: r.label, rEntity: P, rKey: 'id', foreignName: r.foreignName, foreignLabel: r.foreignLabel, acyclic: true },
@@ -110,7 +115,7 @@ let roles = await findRole();
 if (roles.length > 1) throw new Error(`Hay ${roles.length} roles "${ROLE}"`);
 let role = roles[0];
 if (!role) {
-  const r = must(await admin.post('/roles/', { item: ROLE, description: 'Fixture de @reports-critical: Get Own sobre QA Report Person + lectura de Reports (no borrar)', dashboardCustomQuery: R }), 'POST rol');
+  const r = must(await admin.post('/roles/', { item: ROLE, description: 'Fixture de @reports-critical: Get Own y Create sobre QA Report Person + lectura de Reports (no borrar)', dashboardCustomQuery: R }), 'POST rol');
   role = r.json.data[0];
   mark('role', role.id, true);
 } else mark('role', role.id, false);
@@ -123,7 +128,7 @@ const A = (n) => acts.find((a) => a.item === n)?.id ?? (() => { throw new Error(
 let objs = [];
 for (let i = 0; i < 10; i++) { objs = (await admin.get('/roles/objects')).json.data; if (objs.some((o) => o.item === ENTITY.name)) break; await sleep(3000); }
 const O = (n) => objs.find((o) => o.item === n)?.id ?? (() => { throw new Error(`objeto de permisos ${n} no existe`); })();
-const PERMS = [[ENTITY.name, ['Get Own']], ['custom_queries', ['Get']], ['entity', ['Get']], ['user', ['Get Own', 'Update Own']], ['notification', ['Get Own']]];
+const PERMS = [[ENTITY.name, ['Get Own', 'Create']], ['custom_queries', ['Get']], ['entity', ['Get']], ['user', ['Get Own', 'Update Own']], ['notification', ['Get Own']]];
 const permissions = PERMS.flatMap(([o, as]) => as.map((a) => ({ actionId: A(a), objectId: O(o), active: true, allowed: true })));
 must(await admin.post(`/data-studio/${role.id}/permission`, { permissions }), 'POST permisos del rol');
 const permCheck = {};

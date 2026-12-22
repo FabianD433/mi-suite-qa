@@ -25,8 +25,8 @@ Los hallazgos del exploratorio de self-relations (`Exploratory/self-relations-ru
 
 | ID nuevo | ID en el reporte exploratorio | Resumen | Severidad |
 |---|---|---|---|
-| **SR-BUG-02** | BUG-02 | Reports: con el permiso "solo propios" y joins LEFT a copias de la misma entidad (`@2` father, `@3` mother), las filas base desaparecen (2 → 1 → 0). | High |
-| **SR-BUG-03** | BUG-03 | Historial: una relación cambiada desde el lado inverso no genera revisión en el registro hijo, que muestra el campo como "never changed". | Medium |
+| **SR-BUG-02** | BUG-02 | Reports: con el permiso "solo propios" y joins LEFT a copias de la misma entidad (`@2` father, `@3` mother), las filas base desaparecen (2 → 1 → 0). **Corregido en qaregression (2026-12-22)**; regresión en API-REP-02. | High |
+| **SR-BUG-03** | BUG-03 | Historial: una relación cambiada desde el lado inverso no genera revisión en el registro hijo, que muestra el campo como "never changed". **Excluido (2026-12-22):** el dev confirmó que es el comportamiento general de todas las relaciones, también las no cíclicas. No lleva test. | — |
 | **SR-BUG-04** | BUG-04 | Al quitar de una pestaña de relación un registro ya borrado, el frontend hace un GET que da 404, muestra "Error fetching data." y nunca envía el PUT. | Medium |
 | SR-BUG-05, 07, 09, 11, 13a | BUG-05, 07, 09, 11, 13a | Bugs Low del mismo exploratorio (ver `QA2_Self_Relations_Bug_Report.pdf`). | Low |
 
@@ -77,11 +77,11 @@ Para correr "en cada PR" del producto, el repo de la app tiene que disparar este
 ### Qué hace que un caso entre en `@smoke`, `@core` o los cortes críticos
 
 Ordenado por peso:
-1. **Pérdida o corrupción de datos:** borrados, cambios de tipo de relación, transacciones padre-hijo, historial (SR-BUG-03).
+1. **Pérdida o corrupción de datos:** borrados, cambios de tipo de relación, transacciones padre-hijo, historial.
 2. **Seguridad y permisos:** "solo propios" (SR-BUG-02), aislamiento entre tenants, rol Anonymous, campos sensibles, CSV injection.
 3. **Flujo feliz principal de cada módulo:** si se rompe, el módulo no sirve.
 4. **Reports:** es transversal (dashboard, menús, registros) y es donde más bugs reales aparecieron.
-5. **Regresiones conocidas:** SR-BUG-02/03/04/11, TR1264, TC1600.
+5. **Regresiones conocidas:** SR-BUG-02/04/11, TR1264, TC1600.
 6. **Integraciones core:** workflows que escriben datos o notifican, y notificaciones.
 
 ### Qué queda fuera del ciclo de PR y de `@core`
@@ -134,7 +134,7 @@ Tiempos: un caso de API tarda ~1–4 s. Un caso E2E tarda entre 10 y 90 s, sin c
 | API-ENT-01 | Entities | @smoke | `GET /entities` de la versión activa | Existe (tag `@smoke` agregado en el paso 1) | 1 s |
 | API-ENT-02 | Entities | @smoke | CRUD de un registro `qa_api_*` y 404 al final | Existe (tag agregado) | 4 s |
 | API-WF-01 | Workflows | @smoke | `GET /workflow` devuelve 200 con la paginación | Existe (tag agregado) | 1 s |
-| API-REP-01 | Reports | @smoke @core @reports-critical | `/queries/{fixture}/execute` devuelve 200 con esquema Zod y filas | **Falta** | 2 s |
+| API-REP-01 | Reports | @reports-critical (candidato a @smoke y @core) | `/queries/{fixture}/execute` devuelve 200 con esquema Zod y filas | Existe sin @smoke: `reports-critical.spec` | 1 s |
 | TR1423 | Auth | @smoke | Login por UI que llega al dashboard | Existe: `tests/login.spec.ts` | 15 s |
 | TR1424 | Dashboard | @smoke | Menú de usuario y logout | Existe: `tests/dashboard` | 10 s |
 | TR1044 | Domains | @smoke | El selector de dominio carga y fija el contexto después del login | **Falta** | 10 s |
@@ -163,14 +163,14 @@ Cambios aplicados en el paso 1:
 | API-TEN-02..06 | Seguridad | @api-critical @security | Listados, header de otro tenant y PATCH cruzado | Existe: `tenant-isolation` | 10 s |
 | API-CON-01..02 | Contratos | @api-critical | Esquemas Zod de login y el control del propio contrato | Existe | 2 s |
 | API-BUG-* (`it.fails`) | Varios | @api-critical (no bloquea) | Bugs de backend conocidos (BUG-04a, 07, 08, 09…) | Existe | 10 s |
-| API-REP-02..05, 07–09, 13 | Reports | @api-critical @reports-critical | Ver tabla 4.4 | **Falta** | 20 s |
-| API-REV-01 | Revisions | @api-critical @relations | **SR-BUG-03**: quitar un hijo desde el lado inverso genera una revisión en el hijo (`it.fails`) | **Falta** | 4 s |
+| API-REP-02..05, 07–09, 13 | Reports | @reports-critical (candidatos a @api-critical) | Ver tabla 4.4 | Existe sin @api-critical | 10 s |
+| API-REV-01 | Revisions | — | SR-BUG-03: revisión en el hijo al quitarlo desde el lado inverso | **Excluido**: comportamiento general (§0) | — |
 | API-REV-02 | Revisions | @api-critical | TR1401/1402: con el tracking activado hay revisión; desactivado, no | **Falta** | 4 s |
 | API-REL-01 | Relations | @api-critical @relations | Borrar un registro referenciado en una self-relation deja la FK en null sin error | **Falta** | 4 s |
 
 La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo en nightly. El bloque `OWASP API4 · limit=…` lleva solo `@security`.
 
-### 4.3 `@core`: casos fuera de smoke y Reports (67 casos objetivo · ≈ 14 min de E2E)
+### 4.3 `@core`: casos fuera de smoke y Reports (66 casos objetivo · ≈ 14 min de E2E)
 
 | ID | Módulo | Suite / Tag | Qué valida | Estado actual | Tiempo est. |
 |---|---|---|---|---|---|
@@ -210,7 +210,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR0877 | Entities | @core @relations | 1:M: agregar hijos desde el padre | **Falta** | 30 s |
 | TR0896/0901 | Entities | @core @relations | M:M sin recursión infinita al crear o editar | **Falta** | 30 s |
 | TR1470 | Entities | @core @relations | Integridad transaccional: los hijos temporales se descartan si se cancela | **Falta** | 40 s |
-| SR-BUG-03 (UI) | Entities | @core @relations | El historial etiqueta ambos lados de una self-relation (`it.fails`) | **Falta** | 40 s |
+| SR-BUG-03 (UI) | Entities | — | El historial etiqueta ambos lados de una self-relation | **Excluido**: comportamiento general (§0) | — |
 | SR-BUG-04 | Entities | @core @relations | Quitar de la pestaña una relación a un registro borrado: hoy hace un GET que da 404 y nunca envía el PUT (`it.fails`) | **Falta** | 40 s |
 | TR1404 | Entities | @core | El drawer de revisiones muestra el detalle y el estado completo | **Falta** | 25 s |
 | TR1159 | Entities | @core @security | Cambiar el Owner (afecta a los permisos "Own") | **Falta** | 20 s |
@@ -243,26 +243,26 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1581 | Settings | @core | Las preferencias persisten en el servidor | Existe: `settings.spec` | 30 s |
 | TR1584 | Settings | @core | Selector de zona horaria con búsqueda y formato (bajó de `@smoke`) | Existe | 30 s |
 
-**Objetivo `@core`:** ~99 **casos de QA Touch**: 18 de smoke, 67 de esta tabla y 14 de Reports (§4.4), de los cuales unos 50 faltan. El número de **tests de Vitest** es mayor, porque un caso TR suele tener varios `it` (ver §6).
+**Objetivo `@core`:** ~98 **casos de QA Touch**: 18 de smoke, 66 de esta tabla y 14 de Reports (§4.4), de los cuales unos 50 faltan. El número de **tests de Vitest** es mayor, porque un caso TR suele tener varios `it` (ver §6).
 
 ### 4.4 `@reports-critical` y `@reports`
 
 | ID | Módulo | Suite / Tag | Qué valida | Estado actual | Tiempo est. |
 |---|---|---|---|---|---|
-| API-REP-01 | Reports | @smoke @core @reports-critical | Ejecutar el fixture devuelve 200 con esquema válido | **Falta** | 2 s |
-| API-REP-02 | Reports | @core @reports-critical @security | **SR-BUG-02**: el usuario Own con LEFT `@2`/`@3` debe ver las mismas filas base que sin joins (2 filas; hoy ve 0) y las copias no deben mostrar datos ajenos (`it.fails`) | **Falta** | 4 s |
-| API-REP-03 | Reports | @core @reports-critical @security | El usuario Own sin joins ve solo sus registros | **Falta** | 2 s |
-| API-REP-04 | Reports | @core @reports-critical | LEFT frente a INNER en el mismo reporte: LEFT devuelve todas las filas base, INNER solo las que tienen coincidencia | **Falta** | 3 s |
-| API-REP-05 | Reports | @core @reports-critical | Las copias de la misma entidad (`@2` father, `@3` mother) se resuelven por separado | **Falta** | 2 s |
-| API-REP-06 | Reports | @reports-critical | TR1234/1358: joins M:M y de varios niveles | **Falta** | 3 s |
-| API-REP-07 | Reports | @core @reports-critical | TR1022: excluye los registros con soft delete | **Falta** | 3 s |
-| API-REP-08 | Reports | @core @reports-critical | Operadores en una sola prueba con tabla de datos: contains, does not contain, between, is null, is not null, <, array (TR1020/1042/1025/1032/1033/1110/1340) | **Falta** | 5 s |
-| API-REP-09 | Reports | @core @reports-critical | **SR-BUG-11**: una regla inválida o "is not null" debe dar un 4xx sin error de BD crudo (`it.fails`) | **Falta** | 2 s |
-| API-REP-10 | Reports | @reports-critical | TR1227/1228: las agregaciones exigen agrupar y un campo numérico | **Falta** | 3 s |
-| API-REP-11 | Reports | @reports-critical @security | TR1350/1351: User o Domain como entidad base no exponen campos sensibles | **Falta** | 3 s |
-| API-REP-12 | Reports | @reports-critical | TR1362: un reporte compartido no se duplica con varios roles | **Falta** | 4 s |
-| API-REP-13 | Reports | @core @reports-critical @security | Sin permiso de Reports o Custom queries: execute da 403 y el reporte no aparece en el listado | **Falta** | 4 s |
-| API-REP-14 | Reports | @reports-critical | TR1319–1321/1323: variables Today, primer y último día del mes, y override manual | **Falta** (por API si el backend las resuelve; si no, por E2E) | 5 s |
+| API-REP-01 | Reports | @reports-critical | Ejecutar el fixture devuelve 200 con esquema válido | Existe | 1 s |
+| API-REP-02 | Reports | @reports-critical | Regresión de **SR-BUG-02**: el usuario Own con LEFT `@2`/`@3` ve sus 2 filas, y las copias no muestran el nombre ni el id de un registro ajeno | Existe | 1 s |
+| API-REP-03 | Reports | @reports-critical | El usuario Own sin joins ve solo sus registros, también en el CSV | Existe | 1 s |
+| API-REP-04 | Reports | @reports-critical | LEFT frente a INNER: LEFT devuelve todas las filas base, INNER solo las que tienen coincidencia | Existe | 1 s |
+| API-REP-05 | Reports | @reports-critical | Las copias de la misma entidad (`@2` father, `@3` mother) se resuelven por separado | Existe | < 1 s |
+| API-REP-06 | Reports | @reports-critical | TR1234/1358: join de dos niveles con `alias2` (abuelo) | Existe (parcial): **falta M:M**, el fixture no tiene esa relación | < 1 s |
+| API-REP-07 | Reports | @reports-critical | TR1022: excluye los registros con soft delete | Existe | 1 s |
+| API-REP-08 | Reports | @reports-critical | 8 operadores con tabla de datos: contains, doesNotContain, between, null, notNull, <, >=, in (TR1020/1042/1025/1032/1033/1110/1340) | Existe | 4 s |
+| API-REP-09 | Reports | @reports-critical | **SR-BUG-11**: un operador no soportado o reglas mal combinadas dan 400 (corregido). Un campo inexistente, sumar sin agrupar o sumar un texto devuelven 422 con el error crudo de PostgreSQL | Existe: 1 pasa y 3 `it.fails` | 3 s |
+| API-REP-10 | Reports | @reports-critical | TR1227/1228: sum, avg, min, max, count y agrupación; sin agrupar o sobre texto da 4xx | Existe | 2 s |
+| API-REP-11 | Reports | @reports-critical | TR1350/1351: con User como base, `password` no se puede leer, filtrar, agregar ni unir | Existe (User) | 2 s |
+| API-REP-12 | Reports | @reports-critical | TR1362: un reporte asignado a dos roles del usuario aparece una sola vez en el listado | Existe | 1 s |
+| API-REP-13 | Reports | @reports-critical | Sin permiso de Custom queries: listar, leer, ejecutar y exportar dan 403 | Existe | 1 s |
+| API-REP-14 | Reports | @reports-critical | TR1323: el valor enviado en una variable filtra, y cambiarlo cambia el resultado | Existe (parcial): Today y primer y último día del mes (TR1319–1321) los resuelve el frontend, **faltan por E2E** | 1 s |
 | R-SMK-01 | Reports | @smoke @reports-critical | Abrir y ejecutar el reporte del fixture por UI | **Falta** | 20 s |
 | TR1504/1505/1508 | Reports | @core @reports-critical | Crear un reporte con variables y los 6 tipos de sección | Existe: `reports.spec` (solo qaregression) | 90 s |
 | TR1196 | Reports | @core @reports-critical | Apply Filters con una variable vuelve a ejecutar el reporte | Existe | 20 s |
@@ -271,7 +271,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | QB-01 (TR1225/1358) | Query Builder | @core @reports-critical | Dos LEFT a la misma entidad más un INNER: guardar, recargar y que alias y tipo persistan | **Falta** | 60 s |
 | TR1243/1245 | Reports | @core @reports-critical | Descarga del PDF y nombre del archivo | **Falta** | 30 s |
 | TR1574/1575 | Reports | @core @reports-critical | El CSV respeta filtros y orden y usa el patrón de nombre | **Falta** | 30 s |
-| TR1576 | Reports | @reports-critical @security | CSV injection: `= + - @` llegan escapados | **Falta** | 20 s |
+| TR1576 | Reports | @reports-critical | CSV injection: `= + - @` llegan escapados | Existe (por API) | 3 s |
 | TR0929 | Reports | @core | El Home Report se ve en el dashboard | **Falta** | 20 s |
 | TR1162 | Reports | @reports | Duplicar mantiene la integridad de los datos | **Falta** | 30 s |
 | TR1271 | Reports | @reports | Reporte embebido en un registro con variables de contexto | **Falta** | 40 s |
@@ -279,7 +279,11 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1295 | Reports | @reports | Variables de tipo selector | **Falta** | 30 s |
 | TR1333 | Reports | @reports | Reporte dentro del menú de una categoría | Existe: `categories.spec` (`@core` por su bloque) | 40 s |
 
-`@reports-critical` reúne 14 casos de API (~45 s) y 6–8 de E2E (~4 min). `@reports` es el resto y va en nightly; ese tag todavía no se usa.
+**Implementado el 2026-12-22:** `tests/APIs/reports-critical.spec.ts`, con API-REP-01..14 y TR1576 (25 tests, ~50 s, solo qaregression). Llevan solo `@reports-critical`; los que estaban previstos para `@smoke`, `@core` o `@api-critical` (01–05, 07–09 y 13) quedan como candidatos. No cambia el esquema: usa registros, reportes, un rol y dos usuarios temporales `qa_e2e_rc_*`, y verifica que no queden restos.
+
+**Por confirmar con el dev, sin test:** con 10, 20, 30 y un valor vacío, `count` da 3, pero `avg` da 15 y `min` da 0. Los vacíos cuentan como 0 en unas funciones y en otras no. API-REP-10 excluye los vacíos.
+
+`@reports-critical` reúne 15 casos de API (~50 s) y 6–8 de E2E (~4 min). `@reports` es el resto y va en nightly; ese tag todavía no se usa.
 
 ---
 
@@ -344,6 +348,7 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | | `Performance smoke · latencia…` | sin tag (nightly) |
 | `APIs/tenant-isolation-contracts.api.spec.ts` | `Contratos · validación estricta con Zod` | `@api-critical` |
 | | `OWASP API1 · aislamiento entre dominios` | `@api-critical @security` |
+| `APIs/reports-critical.spec.ts` | `Reports · motor por API` (2026-12-22) | `@reports-critical` |
 | `login.spec.ts` | `Login` | `@core` |
 | `dashboard/dashboard.spec.ts` | `TC1424 – Happy Path` | `@core` (la sesión en español queda en nightly) |
 | `domains/domains.spec.ts` | `Settings › Domains` | `@core` |
@@ -398,13 +403,14 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 ### Fixture de Reports (`Exploratory/reports-fixture/`)
 
 - `setup.mjs` es idempotente y está fijo a qaregression.
-- Ya existe la entidad `QA Report Person` (`77d4bbff-23bd-4ebf-85f5-24ccc4937525`), con `name` requerido y su tabla verificada.
-- **Bloqueado:** qaregression todavía no soporta self-relations. Responde `400 "Left entity can not be the same as the right entity"`, y su OpenAPI no tiene `acyclic` ni `symmetric`.
-- Cuando se despliegue la funcionalidad, `node Exploratory/reports-fixture/setup.mjs` completa el resto:
-  - las relaciones `father` y `mother`;
-  - el rol `QA Report OwnOnly`;
+- **Completo desde el 2026-12-22**, cuando se desplegaron las self-relations en qaregression. Es estable: no se borra entre corridas.
+- Contiene:
+  - la entidad `QA Report Person` (`77d4bbff-23bd-4ebf-85f5-24ccc4937525`), con `name` requerido y las relaciones `father` y `mother` (M:1, Hierarchy);
+  - el rol `QA Report OwnOnly` (Get Own y Create sobre la entidad, y Get sobre Custom queries);
   - el usuario OwnOnly, con credenciales en `.env` como `QA_OWN_EMAIL` y `QA_OWN_PASS`;
-  - el reporte `QA Report Fixture`.
+  - el reporte `QA Report Fixture` (LEFT `@2` father, LEFT `@3` mother).
+- Para recrearlo: `DATASCEND_ALLOW_SCHEMA_CHANGES=true node Exploratory/reports-fixture/setup.mjs`. Sin esa variable, el script se detiene antes de cambiar el esquema.
+- `reports-critical.spec.ts` no usa el usuario OwnOnly, sino usuarios temporales con el rol del fixture. Así corre en CI sin secretos nuevos.
 
 ### Conteo por tag (tests de Vitest existentes)
 
@@ -413,13 +419,13 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | `@smoke` | 17 | 7 | 10 | 0 |
 | `@core` (incluye smoke) | 134 | 7 | 127 | 0 |
 | `@api-critical` | 66 | 66 | 0 | 5 |
-| `@reports-critical` | 8 | 0 | 8 | 0 |
+| `@reports-critical` | 33 | 25 | 8 | 3 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 46 | 22 | 24 | 2 |
 | `@studio-schema` | 9 | 0 | 9 | 0 |
 | Sin tag (solo nightly) | 70 | — | — | — |
 
-**Cómo se contó:** `vitest list` omite los tests que quedan dentro de un `describe.skipIf(...)` en esta versión, aunque la condición sea falsa. Esto pasa con `reports.spec` (8), `studio.spec` (9) y el bloque de User B de notifications. Esos bloques se contaron sobre el código y se sumaron al resultado de `vitest list`. Al ejecutarse, cada bloque corre solo si se cumple su gate: el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
+**Cómo se contó:** `vitest list` omite los tests que quedan dentro de un `describe.skipIf(...)` en esta versión, aunque la condición sea falsa. Esto pasa con `reports.spec` (8), `reports-critical.spec` (25), `studio.spec` (9) y el bloque de User B de notifications. Esos bloques se contaron sobre el código y se sumaron al resultado de `vitest list`. Al ejecutarse, cada bloque corre solo si se cumple su gate: el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
 **Advertencia sobre `@core`:** 134 tests son ~85 % del E2E actual. Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
@@ -429,7 +435,7 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 
 ## 7. Prerrequisitos para escalar
 
-1. **Fixture de Reports por ambiente**, con la entidad `QA Report Person` y sus self-relations, el usuario `OwnOnly` y el reporte base con LEFT `@2`/`@3`. Sin él, `@reports-critical` no corre en QA2 ni QA3.
+1. **Fixture de Reports por ambiente**, con la entidad `QA Report Person` y sus self-relations, el usuario `OwnOnly` y el reporte base con LEFT `@2`/`@3`. Listo en qaregression (2026-12-22). Falta en QA2 y QA3, donde los casos de API de `@reports-critical` se omiten.
 2. **Una cuenta de QA por job** (smoke, core-A, core-B). Así se puede paralelizar y bajar `@core` de ~20 a ~12 min. Hoy todo va en serie por la cuenta compartida (`fileParallelism: false`).
 3. **Smoke E2E en un solo archivo**, con un navegador y un login, para no pagar 7 arranques de Chrome con su login (~2–3 min).
 4. **Renombrar los hallazgos exploratorios a `SR-BUG-*`** (§0), para no confundirlos con los `BUG-*` de `BACKEND_BUGS_REPORT.md`.
