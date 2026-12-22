@@ -22,6 +22,28 @@ export interface LoginAttempt {
   token: boolean;
 }
 
+/**
+ * Elementos de la pantalla de login (verificado en QA Regression, 2026-12-18): logo `img.auth-logo`, enlace de
+ * recuperación `/auth/recover-password`, enlace de registro `/auth/register`, versión de la plataforma ("Version …")
+ * e imagen lateral `img[alt="auth"]`.
+ */
+export interface LoginBranding {
+  logo: boolean;
+  recoverLink: string | null;
+  registerLink: string | null;
+  submit: string;
+  version: string;
+  sideImage: boolean;
+  labels: string[];
+}
+
+/** Estado de validación de un campo del formulario: clase `is-invalid`, color del borde y texto de `.invalid-feedback`. */
+export interface FieldValidation {
+  invalid: boolean;
+  borderColor: string;
+  feedback: string;
+}
+
 export class LoginPage {
   static readonly SEL = LOGIN_SEL;
   static readonly PATH = '/auth/login';
@@ -54,6 +76,34 @@ export class LoginPage {
   /** Texto del botón de envío ("Sign In" / "Iniciar Sesión"). */
   async submitText(): Promise<string> {
     return this.page.find(LOGIN_SEL.submit).text();
+  }
+
+  /** Logo, enlaces, versión, imagen y etiquetas de la pantalla de login. */
+  async branding(): Promise<LoginBranding> {
+    return evalJson<LoginBranding>(
+      this.page,
+      `(() => { const form = document.querySelector('${LOGIN_SEL.submit}').closest('form');
+        const visible = (img) => !!img && img.complete && img.naturalWidth > 0 && img.getBoundingClientRect().width > 0;
+        return {
+          logo: visible(document.querySelector('img.auth-logo')),
+          recoverLink: form.querySelector('a[href="/auth/recover-password"]')?.innerText.trim() ?? null,
+          registerLink: form.querySelector('a[href="/auth/register"]')?.innerText.trim() ?? null,
+          submit: form.querySelector('${LOGIN_SEL.submit}').innerText.trim(),
+          version: [...form.querySelectorAll('p')].map(p => p.innerText.trim()).find(t => /^Version /.test(t)) ?? '',
+          sideImage: visible(document.querySelector('img[alt="auth"]')),
+          labels: [...form.querySelectorAll('label')].map(l => l.innerText.trim()),
+        }; })()`,
+    );
+  }
+
+  /** Validación visible del campo `email` o `password`. */
+  async fieldValidation(field: 'email' | 'password'): Promise<FieldValidation> {
+    return evalJson<FieldValidation>(
+      this.page,
+      `(() => { const i = document.querySelector('${LOGIN_SEL[field]}');
+        return { invalid: i.classList.contains('is-invalid'), borderColor: getComputedStyle(i).borderColor,
+          feedback: i.parentElement.querySelector('.invalid-feedback')?.innerText.trim() ?? '' }; })()`,
+    );
   }
 
   async fill(email: string, password: string): Promise<void> {

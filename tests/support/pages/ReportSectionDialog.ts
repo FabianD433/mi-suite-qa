@@ -22,6 +22,9 @@
  *      Editable Card: Identifier Field, Visible Cards Count, Scroll Direction, Group By Field, Parent Entity,
  *        Refresh on Save, Add Column, Icon, Color Theme.
  *      Embedded Page: Page (TreeSelect) y URL (`#root_url`); sin entidad ni Color Theme.
+ *  - Icon (`[for="root_icon"]`): dropdown cuyas opciones son solo iconos SVG sin texto (la primera, "—", es ninguno);
+ *    el elegido se pinta en el botón del dropdown y se guarda por nombre en `metadata.widget.icon` (p. ej. "home"). En
+ *    la vista, el contador lo muestra a la izquierda con el color del tema (verificado el 2026-12-18).
  *  - Color Theme: 7 muestras (botones sin texto) cuyo `style` lleva `linear-gradient(<color> 50%, …)`; la seleccionada
  *    tiene `border: 3px solid`. Por defecto, la verde azulada `rgb(7, 154, 162)`.
  */
@@ -86,7 +89,12 @@ export const SECTION_DIALOG_SEL = {
   direction: `${D} #root_direction`,
   url: `${D} #root_url`,
   colorSwatch: `${D} [for="root_colorTheme"] + div button`,
+  iconToggle: `${D} [for="root_icon"] + div .dropdown-toggle`,
+  iconItem: `${D} [for="root_icon"] + div .dropdown-menu .dropdown-item`,
 } as const;
+
+/** JS: firma de un icono SVG (los `d` de sus trazos), para compararlo entre el builder y la vista. */
+export const SVG_SIGNATURE = `(svg) => svg ? [...svg.querySelectorAll('path')].map(p => p.getAttribute('d')).join('|') : ''`;
 
 export class ReportSectionDialog {
   static readonly SEL = SECTION_DIALOG_SEL;
@@ -324,6 +332,34 @@ export class ReportSectionDialog {
 
   async setVisibleCount(n: string): Promise<void> {
     await this.page.find(SECTION_DIALOG_SEL.visibleCount).fill(n);
+  }
+
+  // ── Icon ───────────────────────────────────────────────────────────────────────
+
+  /** Abre el dropdown Icon y devuelve cuántas opciones tiene (incluida "—"). */
+  async openIconMenu(): Promise<number> {
+    await clickElement(this.page, `document.querySelector('${SECTION_DIALOG_SEL.iconToggle}')`, 'el dropdown Icon');
+    await waitUntil(this.page, `document.querySelector('${SECTION_DIALOG_SEL.iconItem}')?.closest('.dropdown-menu.show')`, 5_000);
+    return this.page.evaluate<number>(`document.querySelectorAll('${SECTION_DIALOG_SEL.iconItem}').length`);
+  }
+
+  /**
+   * Elige el icono de la posición `index` (0 = "—", ninguno) y espera a que el botón del dropdown lo muestre.
+   * Devuelve la firma de su SVG (SVG_SIGNATURE).
+   */
+  async selectIcon(index: number): Promise<string> {
+    await this.openIconMenu();
+    const item = `document.querySelectorAll('${SECTION_DIALOG_SEL.iconItem}')[${index}]`;
+    const signature = await this.page.evaluate<string>(`(${SVG_SIGNATURE})((${item})?.querySelector('svg'))`);
+    await clickElement(this.page, item, `el icono ${index}`);
+    await waitUntil(this.page, `(${SVG_SIGNATURE})(document.querySelector('${SECTION_DIALOG_SEL.iconToggle} svg')) === ${JSON.stringify(signature)}`, 5_000);
+    await this.page.wait(300);
+    return signature;
+  }
+
+  /** Firma del icono que muestra el botón del dropdown ('' si ninguno). */
+  async selectedIcon(): Promise<string> {
+    return this.page.evaluate<string>(`(${SVG_SIGNATURE})(document.querySelector('${SECTION_DIALOG_SEL.iconToggle} svg'))`);
   }
 
   // ── Color Theme ────────────────────────────────────────────────────────────────

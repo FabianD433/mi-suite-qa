@@ -16,6 +16,13 @@
  *
  * Observado en QA Regression (2026-12-15): ver la cabecera de tests/support/pages/RolesPage.ts (peticiones y toasts de
  * cada pestaña; "Delete" borra sin modal de confirmación y muestra el toast de actualización).
+ *
+ * Casos del Test Run de QA Touch "Regression Test - DatAscend V 1.6.0" que cubre este archivo:
+ *  - TR0599 (Role Domains Management: List, Filter, Assign) y TR0604 (Role Users Management: List, Filter, Assign):
+ *    listado, filtro del drawer "Filters" de la pestaña, asignar y quitar con persistencia tras recargar. Los pasos de
+ *    TR0599 sobre qué dominios ve después un usuario con el rol (padre/hijo) no se cubren aquí.
+ *  - TR1014 (editar nombre y descripción del rol): la vista actual no tiene el desplegable "Select a role" del caso; se
+ *    edita desde el detalle del rol y el nombre nuevo se comprueba en el listado.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startBrowser, waitUntil, type Browser, type Page } from '../support/datascend';
@@ -109,6 +116,12 @@ async function currentUserId(p: Page): Promise<string> {
   const r = await api<{ data: { id: string } }>(p, 'GET', '/api/v1/users/me');
   expect(r.status).toBe(200);
   return r.json.data.id;
+}
+
+async function currentUserEmail(p: Page): Promise<string> {
+  const r = await api<{ data: { email: string } }>(p, 'GET', '/api/v1/users/me');
+  expect(r.status).toBe(200);
+  return r.json.data.email;
 }
 
 async function createTempRole(p: Page, label: string): Promise<TempRole> {
@@ -242,6 +255,21 @@ describe('Settings › Roles › pestañas de asignación (rol temporal por API)
       const row = (await tab.rows()).find((r) => r.id === target.domains);
       expect(row).toMatchObject({ name: ROOT_DOMAIN, checked: false });
     });
+    it(`TR0599 – el filtro "Domain Name" muestra solo "${ROOT_DOMAIN}" y quitarlo restaura la lista`, async () => {
+      const { tab } = await openAssignments(page, assignRole.id, 'domains');
+      const before = await tab.paginationRange();
+      await resetTracking(page);
+      await tab.filterBy('Domain Name', 'name', ROOT_DOMAIN);
+      const get = await waitForRequest(page, 'GET', /\/api\/v1\/domains\/\?.*key=name&operator=eq&value=Multiplied/);
+      expect(get.status).toBe(200);
+      expect(await tab.activeFilters()).toContain(`Domain Name Equals to: ${ROOT_DOMAIN}`);
+      expect(await tab.rows()).toEqual([{ id: target.domains, name: ROOT_DOMAIN, checked: false }]);
+      expect(await tab.paginationRange()).toBe('1-1 of 1');
+
+      await tab.removeFilter();
+      expect(await tab.paginationRange(), 'sin filtro vuelve la lista completa').toBe(before);
+      expect((await tab.rows()).length).toBeGreaterThan(1);
+    });
     it(`asigna "${ROOT_DOMAIN}" al rol y persiste tras recargar`, () => toggleAndVerify('domains', true));
     it(`quita "${ROOT_DOMAIN}" del rol y persiste tras recargar`, () => toggleAndVerify('domains', false));
   });
@@ -272,6 +300,21 @@ describe('Settings › Roles › pestañas de asignación (rol temporal por API)
       await tab.showMaxRows();
       expect((await tab.rows()).find((r) => r.id === target.users)).toMatchObject({ checked: false });
     });
+    it('TR0604 – el filtro "Email" muestra solo la cuenta de QA y quitarlo restaura la lista', async () => {
+      const email = await currentUserEmail(page);
+      const { tab } = await openAssignments(page, assignRole.id, 'users');
+      const before = await tab.paginationRange();
+      await resetTracking(page);
+      await tab.filterBy('Email', 'email', email);
+      const get = await waitForRequest(page, 'GET', new RegExp(`/api/v1/users/\\?.*key=email&operator=eq&value=${encodeURIComponent(email).replace(/\./g, '\\.')}`));
+      expect(get.status).toBe(200);
+      expect(await tab.activeFilters()).toContain(`Email Equals to: ${email}`);
+      expect((await tab.rows()).map((r) => [r.id, r.checked])).toEqual([[target.users, false]]);
+      expect(await tab.paginationRange()).toBe('1-1 of 1');
+
+      await tab.removeFilter();
+      expect(await tab.paginationRange(), 'sin filtro vuelve la lista completa').toBe(before);
+    });
     it('asigna la cuenta de QA al rol y persiste tras recargar', () => toggleAndVerify('users', true));
     it('quita la cuenta de QA del rol y persiste tras recargar', () => toggleAndVerify('users', false));
   });
@@ -282,6 +325,8 @@ describe('Settings › Roles › CRUD por UI @core', () => {
     name: `${TEMP_PREFIX}ui_${stamp}`,
     description: `QA E2E role created by UI ${stamp}`,
     editedDescription: `QA E2E role edited by UI ${stamp}`,
+    /** TR1014: nombre editado (conserva el prefijo temporal para la limpieza). */
+    editedName: `${TEMP_PREFIX}ui_${stamp}_edited`,
   };
   let roleId = '';
 
@@ -314,7 +359,7 @@ describe('Settings › Roles › CRUD por UI @core', () => {
     expect((await list.rows()).find((r) => r.id === roleId)).toMatchObject({ name: role.name, description: role.description });
   });
 
-  it('edita la descripción con "Update" y persiste tras recargar', async () => {
+  it('TR1014 – edita nombre y descripción con "Update": persisten tras recargar y el listado muestra el nombre nuevo', async () => {
     expect(roleId, 'requiere el rol del caso anterior').not.toBe('');
     const list = new RolesPage(page);
     await list.goto();
@@ -322,17 +367,23 @@ describe('Settings › Roles › CRUD por UI @core', () => {
     expect(await detail.basicInfo()).toEqual({ name: role.name, description: role.description });
     expect(await detail.formButtons()).toEqual(expect.arrayContaining(['Update', 'Delete', 'Cancel']));
 
-    await detail.fillBasicInfo({ description: role.editedDescription });
+    await detail.fillBasicInfo({ name: role.editedName, description: role.editedDescription });
+    expect(await detail.basicInfo()).toEqual({ name: role.editedName, description: role.editedDescription });
+    // Registrar el nombre nuevo antes de guardar: la limpieza borra por id y exige el prefijo temporal.
+    tempRoles.set(roleId, { id: roleId, name: role.editedName });
     await resetTracking(page);
     await detail.update();
     const put = await waitForRequest(page, 'PUT', new RegExp(`/api/v1/roles/${roleId}$`));
     expect(put.status, `PUT rol: ${put.resp}`).toBe(200);
-    expect(JSON.parse(put.body ?? '{}')).toMatchObject({ id: roleId, item: role.name, description: role.editedDescription });
+    expect(JSON.parse(put.body ?? '{}')).toMatchObject({ id: roleId, item: role.editedName, description: role.editedDescription });
     await waitForToast(page, ROLE_TEXT.updated);
 
     await page.reload();
     await detail.waitForLoaded();
-    expect(await detail.basicInfo()).toEqual({ name: role.name, description: role.editedDescription });
+    expect(await detail.basicInfo()).toEqual({ name: role.editedName, description: role.editedDescription });
+    expect((await apiRoles(page)).find((r) => r.id === roleId)).toMatchObject({ item: role.editedName, description: role.editedDescription });
+    await list.goto();
+    expect((await list.rows()).find((r) => r.id === roleId)).toMatchObject({ name: role.editedName, description: role.editedDescription });
   });
 
   it('borra el rol con "Delete" (sin confirmación) y la API responde 404', async () => {

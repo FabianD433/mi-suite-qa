@@ -234,6 +234,16 @@ export class StudioEntityPanel {
   async openDelete(): Promise<{ title: string; text: string }> {
     await clickUntil(this.page, `document.querySelector('${ENTITY_PANEL_SEL.delete}')`, `document.querySelector('${ENTITY_PANEL_SEL.deleteModal} .modal-title')`, '"Delete entity"');
     await this.page.wait(400);
+    // Si la entidad está en uso, la lista de usos ("used in the following places") llega después del texto: esperar a que
+    // el cuerpo deje de cambiar (3 lecturas iguales) antes de leerlo.
+    const body = `document.querySelector('${ENTITY_PANEL_SEL.deleteModal} .modal-body')?.innerText.trim() ?? ''`;
+    let last = '';
+    for (let stable = 0, end = Date.now() + 10_000; stable < 3 && Date.now() < end; ) {
+      await this.page.wait(500);
+      const now = await this.page.evaluate<string>(body);
+      stable = now === last && !/following places\.?$/.test(now) ? stable + 1 : 0;
+      last = now;
+    }
     return evalJson(
       this.page,
       `({ title: document.querySelector('${ENTITY_PANEL_SEL.deleteModal} .modal-title')?.innerText.trim() ?? '',

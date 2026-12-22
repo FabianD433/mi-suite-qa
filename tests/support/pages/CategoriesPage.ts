@@ -15,12 +15,19 @@
  *  - "Add Menu" añade una fila (id `row-<n>` en la creación; en la edición las filas no siguen ese patrón) con el primer recurso ya elegido (su nombre también rellena el Name del
  *    menú). Elegir un Resource sobrescribe el Name del menú con el del recurso: primero el Resource, luego el Name.
  *  - El TreeSelect Resource agrupa los recursos en nodos padre ("Internal", "Reports"…) colapsados; el filtro del
- *    panel los expande (TreeSelect.select lo usa cuando la opción no está renderizada).
+ *    panel los expande (TreeSelect.select lo usa cuando la opción no está renderizada). Los reportes (consultas
+ *    personalizadas) solo aparecen al escribir en el filtro (`GET /api/v1/queries?key=name&operator=lk&value=<texto>`) y su
+ *    grupo "Reports" queda colapsado: hay que desplegarlo (2026-12-18). Cada reporte se muestra como "<nombre> - <descripción>"
+ *    (solo el nombre si no tiene descripción). Un menú de reporte se guarda con
+ *    `resourceType: "Report"`.
  *  - Save (creación): `POST /api/v1/category-menus` `{ name, visible, roleIds }` → 201; por cada menú
  *    `POST /api/v1/menus/` y `POST /api/v1/menus/{menuId}/category-menus`. Toast "Category saved successfully" y
  *    vuelta al listado.
+ *  - La pestaña Roles carga `GET /api/v1/roles/` sin `limit` y la API devuelve 10 roles: sin paginación, con más de 10
+ *    roles en el entorno los de id más alto no aparecen y no se pueden asignar (2026-12-18).
  *  - Save (edición): `PUT /api/v1/category-menus/{id}` `{ name, visible }` y `PUT /api/v1/menus/{menuId}/` por
- *    menú; los menús quitados con "Delete" (modal "Delete menu") se borran con `DELETE /api/v1/menus/{menuId}`.
+ *    menú; los roles activados se envían con `POST /api/v1/category-menus/roles/{id}` `{ roleIds }` y los desactivados
+ *    con `DELETE` a la misma ruta y el mismo cuerpo (solo la diferencia con lo guardado); los menús quitados con "Delete" (modal "Delete menu") se borran con `DELETE /api/v1/menus/{menuId}`.
  *  - Borrar (menú ⋮ › Delete → modal "Delete category?" → Delete): `DELETE /api/v1/category-menus/{id}`, toast
  *    "Category deleted successfully". Los menús que tuviera la categoría NO se borran (`GET /api/v1/menus/{id}`
  *    sigue respondiendo 200).
@@ -98,6 +105,13 @@ export interface CategoryMenuRow {
 }
 
 export interface NewCategoryMenu {
+  /** Nodo padre del recurso en el TreeSelect cuando el filtro lo deja colapsado (p. ej. "Reports"). */
+  group?: string;
+  /**
+   * Texto a escribir en el filtro, si no es la propia etiqueta. Los reportes se muestran como "<nombre> - <descripción>"
+   * pero el servidor solo los busca por nombre.
+   */
+  filterText?: string;
   /** Recurso del TreeSelect (`aria-label` de la opción, p. ej. "Comments M"). */
   resource: string;
   /** Name del menú (si se omite, se queda el del recurso). */
@@ -296,6 +310,14 @@ export class CategoryWizard {
     return this.page.evaluate<boolean>(`!!document.querySelector('${CATEGORY_WIZARD_SEL.visible}')?.checked`);
   }
 
+  /** Activa o desactiva "Visible" de Basic Information (no hace nada si ya está así). */
+  async setVisible(value: boolean): Promise<void> {
+    if ((await this.isVisibleChecked()) === value) return;
+    await waitUntilClickable(this.page, CATEGORY_WIZARD_SEL.visible);
+    await this.page.find(CATEGORY_WIZARD_SEL.visible).click();
+    await waitUntil(this.page, `document.querySelector('${CATEGORY_WIZARD_SEL.visible}')?.checked === ${value}`);
+  }
+
   async fillName(name: string): Promise<void> {
     await this.page.find(CATEGORY_WIZARD_SEL.name).fill(name);
     await waitUntil(this.page, `document.querySelector('${CATEGORY_WIZARD_SEL.name}')?.value === ${JSON.stringify(name)}`);
@@ -340,7 +362,7 @@ export class CategoryWizard {
     await waitUntilClickable(this.page, sel);
     await this.page.find(sel).click();
     await waitUntil(this.page, `document.querySelector('${CATEGORY_WIZARD_SEL.menuName(index)}')`);
-    await this.resourcePicker(index).select(menu.resource);
+    await this.resourcePicker(index).select(menu.resource, { group: menu.group, filterText: menu.filterText });
     if (menu.name !== undefined) await this.setMenuName(index, menu.name);
     return index;
   }
@@ -399,7 +421,8 @@ export class CategoryWizard {
     await this.showMaxRoles();
     const sel = CATEGORY_WIZARD_SEL.roleSwitch(roleId);
     await waitUntil(this.page, `document.querySelector('${sel}')`, 10_000).catch(() => {
-      throw new Error(`El rol ${roleId} no aparece en la pestaña Roles`);
+      // La pestaña carga `GET /api/v1/roles/` sin `limit` (la API devuelve 10) y no pagina: solo muestra 10 roles.
+      throw new Error(`El rol ${roleId} no aparece en la pestaña Roles (solo lista los 10 primeros roles por id; ¿hay más de 10 roles?)`);
     });
     if ((await this.isRoleChecked(roleId)) === value) return;
     await waitUntilClickable(this.page, sel);

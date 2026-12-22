@@ -37,6 +37,11 @@ export interface TreeSelectSelectOptions {
    * filtro no encuentra entera, p. ej. "Sprint M.Title" en los campos del Report Builder, que se busca por "Title".
    */
   filterText?: string;
+  /**
+   * Nodo padre (p. ej. "Reports" en el Resource de los menús de Categories) que el panel deja colapsado tras filtrar:
+   * si la opción no aparece, se despliega con su flecha antes de buscarla.
+   */
+  group?: string;
 }
 
 export class TreeSelect {
@@ -180,6 +185,13 @@ export class TreeSelect {
       // La opción no está entre las renderizadas: buscarla con el filtro del panel (si lo tiene).
       if (useFilter && !(await this.page.evaluate<boolean>(optionPresent)) && (await this.hasFilter())) {
         await this.page.find(TreeSelect.FILTER).fill(opts.filterText ?? label);
+      }
+      if (opts.group) {
+        const group = `${TreeSelect.option(opts.group)}`;
+        await waitUntil(this.page, `${optionPresent} || !!document.querySelector('${group}')`);
+        if (await this.page.evaluate<boolean>(`!${optionPresent} && document.querySelector('${group}')?.getAttribute('aria-expanded') === 'false'`)) {
+          await this.page.find(`${group} > .p-treenode-content .p-tree-toggler`).click();
+        }
       }
       await waitUntil(this.page, `${panelOpen} && ${optionPresent}`);
       // Ya seleccionada en el panel aunque el control muestre otro texto: un clic la deseleccionaría.

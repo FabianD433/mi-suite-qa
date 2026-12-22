@@ -11,9 +11,16 @@
  *      Bar / Pie Chart: `.da-report-widget` con `h4` y un gráfico ApexCharts (`.apexcharts-canvas`).
  *      Editable Card: `.da-editable-card-widget.da-report-widget` con `h4`.
  *      Embedded Page: solo un `iframe[src][title=<nombre>]`, sin tarjeta.
+ *  - Color Theme e Icon (2026-12-18): la tarjeta `.da-report-widget` lleva el tema en su `style` (`background` claro y
+ *    `color` = el color del tema; p. ej. purple → `rgb(78, 46, 135)` sobre `rgb(220, 210, 240)`); el contador muestra el
+ *    icono (`i.icon svg`) a la izquierda.
+ *  - Filters: al cambiar un valor no se ejecuta nada hasta "Apply Filters"
+ *    (`[data-testid="report.filters.actions.apply"]`), que relanza `GET /api/v1/queries/<id>/execute?…&variables[<n>]=<v>`
+ *    por sección.
  */
 import { evalJson, waitUntil, type Page } from '../datascend';
 import { navigate } from '../session';
+import { SVG_SIGNATURE } from './ReportSectionDialog';
 
 const GRID = '[data-testid="report"]';
 const COL = `${GRID} .report-widget-col`;
@@ -114,6 +121,27 @@ export class ReportViewPage {
   /** `src` del iframe de la sección `title` (null si no hay). */
   async iframeSrc(title: string): Promise<string | null> {
     return this.page.evaluate<string | null>(`(${this.columnExpr(title)})?.querySelector('iframe')?.getAttribute('src') ?? null`);
+  }
+
+  /** Colores de la tarjeta de la sección y firma de su icono (SVG_SIGNATURE; '' si no tiene). */
+  async widgetStyle(title: string): Promise<{ color: string; background: string; icon: string }> {
+    return evalJson(
+      this.page,
+      `(() => { const w = (${this.columnExpr(title)})?.querySelector('.da-report-widget');
+        return { color: w?.style.color ?? '', background: w?.style.background ?? '', icon: (${SVG_SIGNATURE})(w?.querySelector('i.icon svg')) }; })()`,
+    );
+  }
+
+  /** Escribe el valor de una variable en la tarjeta "Filters" (no aplica). */
+  async setFilter(name: string, value: string): Promise<void> {
+    const sel = `${GRID} [name="${name}"]`;
+    await this.page.find(sel).fill(value);
+    await waitUntil(this.page, `document.querySelector('${sel}')?.value === ${JSON.stringify(value)}`, 3_000);
+  }
+
+  /** "Apply Filters": relanza las consultas con los valores de la tarjeta. */
+  async applyFilters(): Promise<void> {
+    await this.page.find('[data-testid="report.filters.actions.apply"]').click();
   }
 
   /** Tarjeta "Filters": etiqueta, nombre de la variable y valor de cada control. */

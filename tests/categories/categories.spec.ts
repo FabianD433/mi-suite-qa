@@ -20,12 +20,23 @@
  *  - "Guardar de nuevo una categoría sin menús falla con 'Error saving the category'": quitar todos los menús y
  *    guardar responde 200 y la categoría queda sin menús. Tampoco falla volver a guardar un menú cuyo Resource se dejó
  *    en el valor por defecto.
+ *
+ * Casos del Test Run de QA Touch "Regression Test - DatAscend V 1.6.0" que cubre este archivo:
+ *  - TR1000: asignar / quitar un rol en la edición (toggle ON → OFF → ON, guardar, persistencia; y quitarlo).
+ *  - TR1102, TR1333 y TR0635 (describe "menú lateral"): una categoría visible con un menú de entidad aparece en el menú
+ *    lateral y lleva al listado de la entidad; con un menú de reporte (grupo "Reports" del Resource) se ve con el icono
+ *    de reporte y abre el reporte; con "Visible" desactivado no aparece. El menú lateral se comprueba con un usuario
+ *    temporal (`qa-users-cat-<ts>`) que solo tiene un rol temporal: el administrador de QA no ve las categorías de
+ *    roles que no tiene, y así no se asocian roles existentes (como "Administrator") a las categorías temporales.
+ *  - TR0932 (el Resource deja de ofrecer una entidad borrada en Studio) está en tests/studio/studio.spec.ts.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startBrowser, waitUntil, type Browser, type Page } from '../support/datascend';
 import { TRACK_SCRIPT, resetTracking, trackedRequests, waitForRequest, waitForToast } from '../support/network';
+import { AppShell, SIDEBAR_ICON, type SidebarSection } from '../support/pages/AppShell';
 import { CATEGORY_TEXT, CategoriesPage, CategoryWizard } from '../support/pages/CategoriesPage';
 import { api, loggedInPage, navigate } from '../support/session';
+import { deleteOrInactivateUser } from '../support/userFixtures';
 
 const CAT_PREFIX = 'qa_e2e_cat_';
 const ROLE_PREFIX = 'qa_e2e_role_';
@@ -64,6 +75,8 @@ const category = {
   ],
 };
 let role: TempRole;
+/** TR1000: rol que se asigna y se quita en la edición. */
+let role2: TempRole;
 let categoryId = '';
 /** Categorías y menús temporales (se borran aunque algún caso falle). */
 const tempCategories = new Set<string>();
@@ -74,6 +87,7 @@ beforeAll(async () => {
   page = await adminPage();
   await cleanup(page);
   role = await createTempRole(page);
+  role2 = await createTempRole(page, 'cat2');
 });
 
 afterAll(async () => {
@@ -102,8 +116,8 @@ async function adminPage(): Promise<Page> {
   }
 }
 
-async function createTempRole(p: Page): Promise<TempRole> {
-  const name = `${ROLE_PREFIX}cat_${stamp}`;
+async function createTempRole(p: Page, tag = 'cat'): Promise<TempRole> {
+  const name = `${ROLE_PREFIX}${tag}_${stamp}`;
   const r = await api<{ data: { id: string }[] }>(p, 'POST', '/api/v1/roles/', { item: name, description: 'QA E2E temporary role (categories)', dashboardCustomQuery: '' });
   expect(r.status, `creación del rol temporal ${name}`).toBe(201);
   return { id: r.json.data[0].id, name };
@@ -329,6 +343,51 @@ describe('Settings › Categories @core', () => {
     expect(await reopened.menuCount(), 'renombrar no toca los menús').toBe(2);
   });
 
+  it('TR1000 – en la edición, un rol se activa, desactiva y reactiva; al guardar persiste y quitarlo también persiste', async () => {
+    expect(categoryId, 'requiere la categoría del caso anterior').not.toBe('');
+    const rolesPath = new RegExp(`/api/v1/category-menus/roles/${categoryId}$`);
+    const wizard = await openEditById(categoryId);
+    await wizard.next();
+    await wizard.next();
+    await wizard.showMaxRoles();
+    expect(await wizard.isRoleChecked(role2.id), 'el rol empieza sin asignar').toBe(false);
+    await wizard.setRole(role2.id, true);
+    await wizard.setRole(role2.id, false);
+    await wizard.setRole(role2.id, true);
+    expect(await wizard.isRoleChecked(role.id), 'no cambia el rol ya asignado').toBe(true);
+
+    await resetTracking(page);
+    await wizard.save();
+    const post = await waitForRequest(page, 'POST', rolesPath);
+    expect(post.status, `POST roles: ${post.resp}`).toBe(200);
+    expect(JSON.parse(post.body ?? '{}')).toEqual({ roleIds: [role2.id] });
+    await waitForToast(page, CATEGORY_TEXT.saved);
+    await waitUntil(page, `location.pathname === '${CategoriesPage.PATH}'`, 15_000);
+    expect((await trackedRequests(page)).filter((r) => r.method === 'DELETE' && rolesPath.test(r.url)), 'sin DELETE de roles').toEqual([]);
+    expect((await apiCategory(page, categoryId)).category!.roles.map((r) => r.id).sort()).toEqual([role.id, role2.id].sort());
+
+    let reopened = await openEditById(categoryId);
+    await reopened.next();
+    await reopened.next();
+    await reopened.showMaxRoles();
+    expect(await reopened.isRoleChecked(role2.id), 'el rol asignado sigue activo al volver a abrir').toBe(true);
+
+    await reopened.setRole(role2.id, false);
+    await resetTracking(page);
+    await reopened.save();
+    const del = await waitForRequest(page, 'DELETE', rolesPath);
+    expect(del.status).toBe(200);
+    expect(JSON.parse(del.body ?? '{}')).toEqual({ roleIds: [role2.id] });
+    await waitForToast(page, CATEGORY_TEXT.saved);
+    await waitUntil(page, `location.pathname === '${CategoriesPage.PATH}'`, 15_000);
+    expect((await apiCategory(page, categoryId)).category!.roles.map((r) => r.id)).toEqual([role.id]);
+    reopened = await openEditById(categoryId);
+    await reopened.next();
+    await reopened.next();
+    await reopened.showMaxRoles();
+    expect(await reopened.isRoleChecked(role2.id), 'el rol quitado sigue inactivo al volver a abrir').toBe(false);
+  });
+
   it('quitar todos los menús y guardar: la categoría queda sin menús y los menús se borran (sin "Error saving the category")', async () => {
     expect(categoryId, 'requiere la categoría del caso anterior').not.toBe('');
     const menuIds = (await apiCategory(page, categoryId)).category!.menus.map((m) => m.id);
@@ -377,5 +436,207 @@ describe('Settings › Categories @core', () => {
     expect(await list.hasRow(categoryId)).toBe(false);
     expect((await apiCategory(page, categoryId)).status).toBe(404);
     tempCategories.delete(categoryId);
+  });
+});
+
+/**
+ * TR1102, TR1333 y TR0635: lo que ve en el menú lateral un usuario temporal cuyo único rol es el rol temporal del
+ * archivo (`role`). Se le da Get sobre `entity` (sin él, `GET /api/v1/entities/` responde 403 y la vista muestra
+ * "Access Denied"), sobre la entidad del menú y sobre los reportes (`custom_queries`), para que cada ítem abra su vista.
+ *
+ * No se crea un tercer rol temporal: la pestaña Roles del asistente carga `GET /api/v1/roles/` sin `limit` (la API
+ * devuelve 10) y no tiene paginación, así que con más de 10 roles en el entorno alguno no se puede asignar (en QA
+ * Regression hay 8 roles fijos + los 2 temporales de este archivo). Hallazgo del 2026-12-18, pendiente de reportar.
+ */
+describe('Settings › Categories › menú lateral (usuario temporal) @core', () => {
+  /** El rol temporal del archivo (se asigna tras el beforeAll del archivo). */
+  let sideRole: TempRole;
+  const user = {
+    id: '',
+    email: `qa-users-cat-${stamp}@yopmail.com`,
+    password: `Qa!Cat${stamp % 100000}`,
+  };
+  const visibleCat = { id: '', name: `${CAT_PREFIX}${stamp}_side`, entityMenu: `qa_e2e_menu_${stamp}_side_e`, reportMenu: `qa_e2e_menu_${stamp}_side_r` };
+  const hiddenCat = { id: '', name: `${CAT_PREFIX}${stamp}_hidden`, menu: `qa_e2e_menu_${stamp}_hidden_e` };
+  /** Entidad del menú (TR1102) y reporte (TR1333), existentes: solo se referencian. */
+  const ENTITY_LABEL = RESOURCES[1];
+  let entity = { id: '', objectName: '' };
+  /** `label`: como lo muestra el Resource ("<nombre> - <descripción>"). */
+  let report = { id: '', name: '', label: '' };
+  let userPage: Page | undefined;
+  let adminToken = '';
+
+  async function permissionIds(objects: string[]): Promise<{ actionId: string; objectId: string; active: true; allowed: true }[]> {
+    const [actions, objs] = await Promise.all([
+      api<{ data: { id: string; item: string }[] }>(page, 'GET', '/api/v1/roles/actions'),
+      api<{ data: { id: string; item: string }[] }>(page, 'GET', '/api/v1/roles/objects'),
+    ]);
+    const get = actions.json.data.find((a) => a.item === 'Get')!.id;
+    return objects.map((o) => {
+      const obj = objs.json.data.find((x) => x.item === o);
+      if (!obj) throw new Error(`No existe el objeto de permisos "${o}"`);
+      return { actionId: get, objectId: obj.id, active: true, allowed: true };
+    });
+  }
+
+  /** Sesión del usuario temporal (se abre una vez; después se recarga para ver los cambios del menú). */
+  async function sidebarOfUser(): Promise<SidebarSection[]> {
+    if (!userPage) {
+      userPage = await loggedInPage(b, { email: user.email, password: user.password, initScript: TRACK_SCRIPT });
+    } else {
+      await navigate(userPage, '/dashboard');
+    }
+    return new AppShell(userPage).sidebarSections();
+  }
+
+  async function createCategory(name: string, opts: { visible: boolean; menus: { resource: string; name: string; group?: string }[] }): Promise<string> {
+    const list = new CategoriesPage(page);
+    await list.goto();
+    const wizard = await list.clickAddCategory();
+    await wizard.fillName(name);
+    await wizard.setVisible(opts.visible);
+    await wizard.next();
+    for (const m of opts.menus) await wizard.addMenu(m);
+    expect((await wizard.menus()).every((m) => m.visible), 'los menús quedan con Visible activado').toBe(true);
+    await wizard.next();
+    await wizard.setRole(sideRole.id, true);
+    await resetTracking(page);
+    await wizard.save();
+    const post = await waitForRequest(page, 'POST', /\/api\/v1\/category-menus$/);
+    const created = (await apiCategories(page)).find((c) => c.name === name);
+    if (created) tempCategories.add(created.id);
+    expect(post.status, `POST categoría: ${post.resp}`).toBe(201);
+    expect(JSON.parse(post.body ?? '{}')).toEqual({ name, visible: opts.visible, roleIds: [sideRole.id] });
+    await waitForToast(page, CATEGORY_TEXT.saved);
+    await waitUntil(page, `location.pathname === '${CategoriesPage.PATH}'`, 15_000);
+    expect(created, `la categoría ${name} existe en la API`).toBeDefined();
+    for (const m of (await apiCategory(page, created!.id)).category?.menus ?? []) tempMenus.add(m.id);
+    return created!.id;
+  }
+
+  beforeAll(async () => {
+    adminToken = await page.evaluate<string>(`localStorage.getItem('token') ?? ''`);
+    const entities = await api<{ data: { id: string; objectName: string; objectLabel: string }[] }>(page, 'GET', '/api/v1/entities/?version=active');
+    const e = entities.json.data.find((x) => x.objectLabel === ENTITY_LABEL);
+    expect(e, `entidad "${ENTITY_LABEL}"`).toBeDefined();
+    entity = { id: e!.id, objectName: e!.objectName };
+    // Un reporte existente con un nombre sencillo y único (el filtro del Resource busca por "contiene").
+    const queries = await api<{ data: { id: string; name: string; metadata?: { description?: string } }[] }>(page, 'GET', '/api/v1/queries?limit=100&page=1');
+    const names = queries.json.data.map((q) => q.name);
+    const candidate = queries.json.data.find(
+      (q) => /^[A-Za-z][A-Za-z0-9 _-]{2,40}$/.test(q.name) && names.filter((n) => n.includes(q.name)).length === 1,
+    );
+    expect(candidate, 'algún reporte existente con nombre único').toBeDefined();
+    const description = candidate!.metadata?.description?.trim();
+    report = { id: candidate!.id, name: candidate!.name, label: description ? `${candidate!.name} - ${description}` : candidate!.name };
+
+    sideRole = role;
+    const perms = await api(page, 'POST', `/api/v1/data-studio/${sideRole.id}/permission`, { permissions: await permissionIds(['entity', entity.objectName, 'custom_queries']) });
+    expect(perms.status, 'permisos del rol').toBe(200);
+
+    const u = await api<{ data: { id: string } }>(page, 'POST', '/api/v1/users/', {
+      firstName: 'QA',
+      lastName: `Categories ${stamp}`,
+      email: user.email,
+      password: user.password,
+      active: true,
+    });
+    expect(u.status, 'usuario temporal').toBe(201);
+    user.id = u.json.data.id;
+    const domains = await api<{ data: { id: string; name: string; parentId: string | null; active: boolean }[] }>(page, 'GET', '/api/v1/domains/?limit=100&page=1');
+    const root = domains.json.data.find((d) => d.active && !d.parentId && d.name === 'Multiplied') ?? domains.json.data.find((d) => d.active && !d.parentId);
+    expect((await api(page, 'POST', `/api/v1/domains/${root!.id}/users/${user.id}`)).status).toBe(200);
+    expect((await api(page, 'PUT', `/api/v1/roles/${sideRole.id}/users/${user.id}`)).status).toBe(200);
+  });
+
+  afterAll(async () => {
+    // El usuario y su rol antes que la limpieza general (un rol con usuarios no se puede borrar).
+    if (user.id && sideRole?.id) await api(page, 'DELETE', `/api/v1/roles/${sideRole.id}/users/${user.id}`).catch(() => undefined);
+    if (user.id) {
+      const res = await deleteOrInactivateUser(user.id, { token: adminToken });
+      if (res.outcome === 'failed') console.warn(`[categories] limpieza del usuario temporal: ${res.detail}`);
+    }
+  });
+
+  it('@security TR1102 – una categoría visible con un menú de entidad y un rol del usuario aparece en su menú lateral y lleva al listado', async () => {
+    visibleCat.id = await createCategory(visibleCat.name, { visible: true, menus: [{ resource: ENTITY_LABEL, name: visibleCat.entityMenu }] });
+    const list = new CategoriesPage(page);
+    await list.goto();
+    await list.searchByName(visibleCat.name);
+    await list.waitForRow(visibleCat.id, 20_000);
+    expect((await list.rows()).find((r) => r.id === visibleCat.id)).toMatchObject({
+      name: visibleCat.name,
+      visible: true,
+      menus: [visibleCat.entityMenu],
+      roles: [sideRole.name],
+    });
+
+    const section = (await sidebarOfUser()).find((s) => s.name === visibleCat.name);
+    expect(section, 'la categoría aparece en el menú lateral del usuario').toBeDefined();
+    expect(section!.items).toEqual([{ name: visibleCat.entityMenu, href: `/dashboard/entity/${entity.id}`, icon: expect.stringMatching(new RegExp(`^${SIDEBAR_ICON.entity}`)) }]);
+
+    await new AppShell(userPage!).goToSidebarItem(visibleCat.name, visibleCat.entityMenu);
+    // Solo con Get, el listado no muestra "Add <Entidad>" (EntityRecordsPage.waitForLoaded lo exige): se espera la tabla.
+    await waitUntil(
+      userPage!,
+      `document.querySelector('.main-content [role=columnheader]') || /No data found|Access Denied/.test(document.querySelector('.main-content')?.innerText ?? '')`,
+      30_000,
+    );
+    expect(await userPage!.evaluate<string>('location.pathname')).toBe(`/dashboard/entity/${entity.id}`);
+    expect(await userPage!.evaluate<string>(`document.querySelector('.main-content').innerText`)).not.toContain('Access Denied');
+    expect(await userPage!.evaluate<number>(`document.querySelectorAll('.main-content [role=columnheader]').length`), 'la tabla del listado').toBeGreaterThan(0);
+  });
+
+  it('TR1333 – un menú con un reporte (grupo "Reports" del Resource) se lista en "Menus", aparece con el icono de reporte y abre el reporte', async () => {
+    expect(visibleCat.id, 'requiere la categoría de TR1102').not.toBe('');
+    const wizard = await openEditById(visibleCat.id);
+    await wizard.next();
+    const index = await wizard.addMenu({ resource: report.label, filterText: report.name, group: 'Reports', name: visibleCat.reportMenu });
+    expect((await wizard.menus())[index]).toEqual({ name: visibleCat.reportMenu, resource: report.label, visible: true });
+    await wizard.next();
+    await resetTracking(page);
+    await wizard.save();
+    const menuPost = await waitForRequest(page, 'POST', /\/api\/v1\/menus\/?$/);
+    expect(menuPost.status, `POST menú: ${menuPost.resp}`).toBe(201);
+    expect(JSON.parse(menuPost.body ?? '{}')).toEqual({ resource: report.id, resourceType: 'Report', menuName: visibleCat.reportMenu, visible: true });
+    await waitForToast(page, CATEGORY_TEXT.saved);
+    await waitUntil(page, `location.pathname === '${CategoriesPage.PATH}'`, 15_000);
+    for (const m of (await apiCategory(page, visibleCat.id)).category?.menus ?? []) tempMenus.add(m.id);
+
+    const list = new CategoriesPage(page);
+    await list.goto();
+    await list.searchByName(visibleCat.name);
+    await list.waitForRow(visibleCat.id, 20_000);
+    expect([...(await list.rows()).find((r) => r.id === visibleCat.id)!.menus].sort()).toEqual([visibleCat.entityMenu, visibleCat.reportMenu].sort());
+
+    const section = (await sidebarOfUser()).find((s) => s.name === visibleCat.name);
+    const item = section?.items.find((i) => i.name === visibleCat.reportMenu);
+    expect(item, 'el reporte aparece dentro de la categoría').toMatchObject({ href: `/dashboard/${report.id}` });
+    expect(item!.icon.startsWith(SIDEBAR_ICON.report), `icono de reporte (${item!.icon.slice(0, 20)}…)`).toBe(true);
+    expect(item!.icon, 'distinto del icono de entidad').not.toBe(section!.items.find((i) => i.name === visibleCat.entityMenu)!.icon);
+
+    await new AppShell(userPage!).goToSidebarItem(visibleCat.name, visibleCat.reportMenu);
+    await waitUntil(userPage!, `(document.querySelector('[data-testid="layout.main.subheader"] h1')?.innerText ?? '').trim() === ${JSON.stringify(report.name)}`, 20_000);
+    expect(await userPage!.evaluate<string>(`document.querySelector('.main-content').innerText`)).not.toContain('Access Denied');
+  });
+
+  it('TR0635 – con "Visible" desactivado en Basic Information la categoría se crea pero no aparece en el menú lateral', async () => {
+    const list = new CategoriesPage(page);
+    await list.goto();
+    const wizard = await list.clickAddCategory();
+    expect(await wizard.isVisibleChecked(), 'Visible activado por defecto').toBe(true);
+    await wizard.cancel();
+    await waitUntil(page, `location.pathname === '${CategoriesPage.PATH}'`, 15_000);
+
+    hiddenCat.id = await createCategory(hiddenCat.name, { visible: false, menus: [{ resource: ENTITY_LABEL, name: hiddenCat.menu }] });
+    expect((await apiCategory(page, hiddenCat.id)).category).toMatchObject({ name: hiddenCat.name, visible: false, roles: [{ id: sideRole.id }] });
+    await list.goto();
+    await list.searchByName(hiddenCat.name);
+    await list.waitForRow(hiddenCat.id, 20_000);
+    expect((await list.rows()).find((r) => r.id === hiddenCat.id)).toMatchObject({ visible: false, menus: [hiddenCat.menu], roles: [sideRole.name] });
+
+    const sections = (await sidebarOfUser()).map((s) => s.name);
+    expect(sections, 'la categoría visible del mismo rol sí aparece (control)').toContain(visibleCat.name);
+    expect(sections, 'la categoría oculta no aparece').not.toContain(hiddenCat.name);
   });
 });

@@ -24,6 +24,9 @@
  *    filtros genérico (First Name, Last Name, Email, Active) y Edit/Delete están en el menú ⋮ de cada fila.
  *  - TC1528: el filtro no se aplica al escribir; requiere "Apply Filters".
  *  - TC1525: la opción se llama "Safe Inactivation (Recommended)" (el CSV dice "Safe Deactivation").
+ *
+ * TR0977 (Test Run de QA Touch "Regression Test - DatAscend V 1.6.0"): fortaleza de la contraseña en tiempo real en
+ * "Add User"; solo lee el formulario y lo cancela.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -97,6 +100,23 @@ const T = {
     activateSuccess: 'Usuario activado correctamente',
   },
 };
+
+/** TR0977: mensajes de la validación de la contraseña (en), verificados en QA Regression el 2026-12-18. */
+const PASSWORD_RULES = {
+  required: 'Password Required',
+  length: 'Password must be at least 8 characters long',
+  lowercase: 'Password must contain at least one lowercase letter',
+  number: 'Password must contain at least one number',
+  special: 'Password must contain at least one special character',
+};
+/** Cada valor cumple la regla anterior e incumple la siguiente; el último es válido (''). */
+const PASSWORD_STEPS: [string, string][] = [
+  ['Pass', PASSWORD_RULES.length],
+  ['PASSWORD', PASSWORD_RULES.lowercase],
+  ['Password', PASSWORD_RULES.number],
+  ['Password123', PASSWORD_RULES.special],
+  ['Password123!', ''],
+];
 
 interface ApiUser {
   id: string;
@@ -774,6 +794,41 @@ describe('Settings › Users', () => {
   // ────────────────────────────────────────────────────────────────────────────────
   // Ciclo de vida con usuarios temporales (se borran en afterAll)
   // ────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * TR0977 (QA Touch v1.6.0, Users). Solo lee el formulario de alta y lo cancela: no crea ningún usuario.
+   * Mensajes reales de la app (2026-12-18), más concretos que los del caso: "Password Required" (el caso dice "Required")
+   * y "…at least one number" (el caso dice "Must have alphanumeric characters").
+   */
+  describe('TR0977 – Fortaleza de la contraseña en tiempo real (formulario "Add User") @core @security', () => {
+    let page: Page;
+    let form: UserFormPage;
+
+    beforeAll(async () => {
+      page = await adminPage();
+    });
+
+    it('sin escribir y al salir del campo, "Password" muestra "Password Required"', async () => {
+      const list = new UsersListPage(page);
+      await list.goto();
+      form = await list.clickAddUser();
+      expect(await form.fieldValidation('password')).toEqual({ invalid: false, feedback: '' });
+      await form.touch('password', 'firstName');
+      await waitUntil(page, `document.querySelector('${UserFormPage.SEL.password}').classList.contains('is-invalid')`);
+      expect(await form.fieldValidation('password')).toEqual({ invalid: true, feedback: PASSWORD_RULES.required });
+    });
+
+    it.each(PASSWORD_STEPS)('al escribir "%s" el mensaje cambia en tiempo real a la siguiente regla incumplida', async (value, feedback) => {
+      expect(await form.typeAndWaitFeedback('password', value, feedback)).toEqual({ invalid: feedback !== '', feedback });
+    });
+
+    it('cancelar el formulario no crea ningún usuario', async () => {
+      await resetTracking(page);
+      await form.cancel();
+      await waitUntil(page, `location.pathname === '${UsersListPage.PATH}'`, 15_000);
+      expect((await reqs(page)).filter((r) => r.method !== 'GET'), 'sin escrituras').toEqual([]);
+    });
+  });
 
   describe('Ciclo de vida de un usuario temporal @core', () => {
     let admin: Page;

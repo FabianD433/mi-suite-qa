@@ -10,10 +10,13 @@
  *  - Lado remoto: Related entity (TreeSelect con filtro; las entidades cuelgan de los nodos "Internal" / "External" /
  *    "System"), Relation attribute (`select[name=rKey]`, se rellena al elegir la entidad: p. ej. `id`), Name from the
  *    related entity (`foreignName`) y Label from the related entity (`foreignLabel`).
+ *  - Campos del modal (2026-12-18), en orden: Relation type, Reference attribute, Name in the entity, Label, Inline edit
+ *    (checkbox), Depends on the relation (`select[name=dependency]`), Related entity, Relation attribute, Name from the
+ *    related entity, Label from the related entity y Based on the relation (`select[name=dependencyRelation]`).
  *  - Continue cierra el modal SIN petición: la relación queda pendiente en el formulario de la entidad hasta Save
  *    (`PUT /api/v1/entities/{id}?version=active` `{ relationships: [{ operation: "add", data }] }`).
  */
-import { waitUntil, type Page } from '../datascend';
+import { evalJson, waitUntil, type Page } from '../datascend';
 import { clickElement, selectByValue } from './reportDom';
 import { TreeSelect } from './TreeSelect';
 
@@ -53,6 +56,19 @@ export class StudioRelationshipDialog {
   static readonly SEL = RELATIONSHIP_SEL;
 
   constructor(private readonly page: Page) {}
+
+  /** Etiquetas del modal y el control de cada una (`select:<name>`, `input:<name|type>` o `treeselect`). */
+  async fieldControls(): Promise<{ label: string; control: string }[]> {
+    return evalJson(
+      this.page,
+      `[...document.querySelectorAll('${M} label')].map(l => {
+        const c = (l.htmlFor && document.getElementById(l.htmlFor)) || l.parentElement.querySelector('select, input, .p-treeselect');
+        const control = !c ? '' : c.classList?.contains('p-treeselect') ? 'treeselect'
+          : c.tagName.toLowerCase() + ':' + (c.getAttribute('name') || c.getAttribute('type') || '');
+        return { label: l.innerText.trim(), control };
+      })`,
+    );
+  }
 
   async waitForOpen(): Promise<void> {
     await waitUntil(this.page, `document.querySelector('${RELATIONSHIP_SEL.type}')`, 10_000);

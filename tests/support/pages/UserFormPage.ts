@@ -102,6 +102,33 @@ export class UserFormPage {
     }
   }
 
+  /**
+   * Validación visible del campo: clase `is-invalid` y texto de su `.invalid-feedback` (en Password está dentro del
+   * `.input-group`, junto al botón del ojo). La app valida en tiempo real al escribir, una vez tocado el campo.
+   */
+  async fieldValidation(field: UserField): Promise<{ invalid: boolean; feedback: string }> {
+    return evalJson(
+      this.page,
+      `(() => { const i = document.querySelector('${FORM} ${USER_FORM_SEL[field]}');
+        const fb = i?.closest('.mb-3, .form-group')?.querySelector('.invalid-feedback');
+        return { invalid: !!i?.classList.contains('is-invalid'), feedback: fb?.innerText.trim() ?? '' }; })()`,
+    );
+  }
+
+  /** Enfoca `field` sin escribir y pasa a `next` (dispara el blur de `field`). */
+  async touch(field: UserField, next: UserField): Promise<void> {
+    await this.page.find(USER_FORM_SEL[field]).click();
+    await this.page.find(USER_FORM_SEL[next]).click();
+  }
+
+  /** Escribe en `field` (reemplazando su valor) y espera a que la validación muestre `feedback` ('' = válido). */
+  async typeAndWaitFeedback(field: UserField, value: string, feedback: string, timeout = 5_000): Promise<{ invalid: boolean; feedback: string }> {
+    await this.page.find(USER_FORM_SEL[field]).fill(value);
+    const fb = `(document.querySelector('${FORM} ${USER_FORM_SEL[field]}')?.closest('.mb-3, .form-group')?.querySelector('.invalid-feedback')?.innerText.trim() ?? '')`;
+    await waitUntil(this.page, `${fb} === ${JSON.stringify(feedback)}`, timeout).catch(() => undefined);
+    return this.fieldValidation(field);
+  }
+
   /** Pulsa "Save" (no espera: según el caso se espera la petición, el toast o la vuelta a la lista). */
   async save(): Promise<void> {
     await this.page.find(USER_FORM_SEL.save).click();

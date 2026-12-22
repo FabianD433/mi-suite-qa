@@ -130,6 +130,14 @@ export class StudioPage {
   }
 
   /** Título del nodo de la entidad en el lienzo ('' si no está). */
+  /**
+   * ¿El lienzo dibuja una arista de `from` a `to`? React Flow pone `aria-label="Edge from <from> to <to>"`; en una
+   * relación many-to-one va de la entidad local (la que guarda la clave) a la relacionada (2026-12-18).
+   */
+  async hasEdge(from: string, to: string): Promise<boolean> {
+    return this.page.evaluate<boolean>(`!!document.querySelector('.react-flow__edge[aria-label="Edge from ${from} to ${to}"]')`);
+  }
+
   async nodeTitle(entityId: string): Promise<string> {
     return this.page.evaluate<string>(`document.querySelector('${STUDIO_SEL.node(entityId)} .card-header span')?.innerText.trim() ?? ''`);
   }

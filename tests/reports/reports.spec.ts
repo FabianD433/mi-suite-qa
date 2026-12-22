@@ -14,6 +14,12 @@
  * Limpieza (`afterAll`, por API, aunque algún caso falle): borra el reporte y cualquier `qa_e2e_report_*` que haya
  * dejado una ejecución abortada, y los registros temporales (los registrados y cualquier `qa_e2e_rep_*` de la entidad);
  * verifica 404 en cada uno. Nunca toca nada sin prefijo.
+ *
+ * Casos del Test Run de QA Touch "Regression Test - DatAscend V 1.6.0":
+ *  - TR1196: cambiar una variable en la tarjeta "Filters" de la vista y pulsar "Apply Filters" relanza el reporte con
+ *    ese valor y la tabla muestra el nuevo resultado (las variables y la regla se configuran al crear el reporte).
+ *  - TR1112: Icon + Color Theme de una sección (el Counter) se guardan y la vista los muestra. Las opciones del Icon
+ *    no tienen texto: se compara el SVG elegido con el de la vista.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startBrowser, waitUntil, type Browser, type Page } from '../support/datascend';
@@ -427,6 +433,30 @@ describe.skipIf(!fixture)('Settings › Reports (Report Builder) @core @reports-
     expect((await trackedToasts(page)).filter((t) => /error|fail/i.test(t)), 'toasts de error').toEqual([]);
   });
 
+  it('TR1196 – en la vista, cambiar "QA Number" y "Apply Filters" relanza el reporte con la variable y la tabla muestra el nuevo resultado', async () => {
+    expect(reportId, 'requiere el reporte creado').not.toBe('');
+    const view = new ReportViewPage(page);
+    await view.goto(reportId);
+    await view.waitForLoaded(Object.keys(SECTIONS).length);
+    await view.waitForTableRows(SECTIONS.table.name, 1);
+    expect(await view.tableRows(SECTIONS.table.name), 'valor por defecto: Order > 987651').toEqual([[recordTitle(2), '987,652']]);
+
+    await view.setFilter('qa_num', '987650');
+    await page.wait(1000);
+    expect(await view.tableRows(SECTIONS.table.name), 'sin "Apply Filters" no cambia').toEqual([[recordTitle(2), '987,652']]);
+    await resetTracking(page);
+    await view.applyFilters();
+    const exec = await waitForRequest(page, 'GET', new RegExp(`/api/v1/queries/${reportId}/execute\?.*variables%5Bqa_num%5D=987650`));
+    expect(exec.status).toBe(200);
+    await view.waitForTableRows(SECTIONS.table.name, 2);
+    expect(await view.tableRows(SECTIONS.table.name), 'Order > 987650: ambos registros').toEqual([
+      [recordTitle(1), '987,651'],
+      [recordTitle(2), '987,652'],
+    ]);
+    expect((await view.filters()).find((f) => f.name === 'qa_num')?.value).toBe('987650');
+    expect((await trackedRequests(page)).filter((r) => r.status >= 400), 'sin peticiones fallidas').toEqual([]);
+  });
+
   it('edita el Color Theme de la tabla, guarda con PUT y persiste tras recargar', async () => {
     expect(reportId, 'requiere el reporte creado').not.toBe('');
     const builder = new ReportBuilderPage(page);
@@ -452,6 +482,45 @@ describe.skipIf(!fixture)('Settings › Reports (Report Builder) @core @reports-
     dialog = await builder.openSectionConfig(0);
     expect(await dialog.selectedColorTheme()).toBe('purple');
     await dialog.close();
+  });
+
+  it('TR1112 – Icon y Color Theme del Counter: se guardan con PUT y la vista muestra ese icono con los colores del tema', async () => {
+    expect(reportId, 'requiere el reporte creado').not.toBe('');
+    const COUNTER = 1;
+    const builder = new ReportBuilderPage(page);
+    await builder.gotoEdit(reportId);
+    let dialog = await builder.openSectionConfig(COUNTER);
+    expect(await dialog.selectedIcon(), 'sin icono por defecto').toBe('');
+    expect(await dialog.openIconMenu(), 'opciones del dropdown Icon').toBeGreaterThan(2);
+    await page.keyboard.press('Escape');
+    const icon = await dialog.selectIcon(2);
+    expect(icon, 'el icono elegido tiene trazos').not.toBe('');
+    await dialog.selectColorTheme('orange');
+    await dialog.close();
+
+    const req = await builder.save('PUT');
+    expect(req.status, `PUT: ${req.resp}`).toBe(200);
+    await waitForToast(page, BUILDER_TEXT.saved);
+    const widget = (await apiReport(page, reportId)).report!.queries[COUNTER].metadata.widget ?? {};
+    expect(widget).toMatchObject({ icon: expect.stringMatching(/^\S+$/), colorTheme: 'orange' });
+
+    await page.reload();
+    await builder.waitForLoaded();
+    dialog = await builder.openSectionConfig(COUNTER);
+    expect(await dialog.selectedIcon(), 'el icono persiste en el builder').toBe(icon);
+    expect(await dialog.selectedColorTheme()).toBe('orange');
+    await dialog.close();
+
+    const list = new ReportsListPage(page);
+    await list.goto();
+    await list.findRow(reportId);
+    await list.openView(reportId);
+    const view = new ReportViewPage(page);
+    await view.waitForLoaded(Object.keys(SECTIONS).length);
+    const style = await view.widgetStyle(SECTIONS.counter.name);
+    expect(style.icon, 'la vista muestra el icono elegido').toBe(icon);
+    expect(style.color, 'texto con el color del tema').toBe(COLOR_THEMES.orange);
+    expect(style.background, 'fondo del tema (no blanco)').not.toMatch(/rgb\(255, 255, 255\)/);
   });
 
   it('busca el reporte por nombre y lo borra desde el menú ⋮: modal, DELETE, toast, desaparece del listado y la API responde 404', async () => {

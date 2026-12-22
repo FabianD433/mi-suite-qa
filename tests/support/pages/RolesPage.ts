@@ -34,6 +34,7 @@
 import { evalJson, waitUntil, waitUntilClickable, type Page } from '../datascend';
 import { AppShell } from './AppShell';
 import { MODAL_SEL } from './ConfirmModal';
+import { FILTER_SEL, FilterDrawer } from './FilterDrawer';
 import { SettingsListPage } from './SettingsListPage';
 
 const HEADER = '[data-testid="layout.main.header"]';
@@ -593,6 +594,39 @@ export class RoleAssignmentTab {
     await waitUntil(this.page, `document.querySelector('${sel}')?.checked === ${value}`).catch(() => {
       throw new Error(`El checkbox de ${id} (pestaña ${this.kind}) no cambió a ${value}`);
     });
+  }
+
+  /**
+   * Filtra la tabla con el drawer "Filters" de la pestaña (operador por defecto "Equals to") y espera a que se recargue.
+   * Campos verificados en QA Regression (2026-12-18): Select Domains → "Domain Name" (input `name`) y "Domain
+   * Description"; Select Users → "First Name", "Last Name" y "Email" (input `email`). El filtro viaja en el GET de la
+   * tabla (`key=<campo>&operator=eq&value=<valor>`) y queda como chip sobre ella ("Domain Name Equals to: Multiplied").
+   */
+  async filterBy(field: string, input: string, value: string): Promise<void> {
+    const drawer = new FilterDrawer(this.page);
+    await drawer.addCondition({ field, value, input: { name: input } });
+    await drawer.apply();
+    await waitUntil(this.page, `(document.querySelector('${FILTER_SEL.activeFilters}')?.innerText ?? '').includes(${JSON.stringify(value)})`);
+    await this.waitForIdle();
+    await this.page.wait(500);
+  }
+
+  /** Texto de los chips de filtros activos ('' si no hay). */
+  async activeFilters(): Promise<string> {
+    return new FilterDrawer(this.page).getActiveFilters();
+  }
+
+  /** Quita el filtro activo con el botón de su chip y espera a que la tabla se recargue sin él. */
+  async removeFilter(): Promise<void> {
+    await new FilterDrawer(this.page).removeActiveFilter();
+    await waitUntil(this.page, `!(document.querySelector('${FILTER_SEL.activeFilters}')?.innerText ?? '').trim()`);
+    await this.waitForIdle();
+    await this.page.wait(500);
+  }
+
+  /** Rango del pie de paginación ("1-10 of 12"), '' si la pestaña no lo muestra. */
+  async paginationRange(): Promise<string> {
+    return this.page.evaluate<string>(`(document.querySelector('${PANE}')?.innerText.match(/\\d+-\\d+ of \\d+/) ?? [''])[0]`);
   }
 
   /** Muestra el mayor número de filas por página de la pestaña (si tiene "Rows per page"). */

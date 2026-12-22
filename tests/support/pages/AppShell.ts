@@ -7,6 +7,7 @@
  * (cambio de tema e idioma de TC1586).
  */
 import { SEL, clickUnobscured, evalJson, waitUntil, type Page } from '../datascend';
+import { TreeSelect } from './TreeSelect';
 
 const HEADER = '[data-testid="layout.main.header"]';
 /**
@@ -31,10 +32,37 @@ export const SHELL_SEL = {
   themeToggle: 'button.theme-toggle',
   /** Sección (categoría de menús) del menú lateral; su lista de ítems es el `ul.sub-nav` hermano. */
   sidebarSection: 'aside.sidebar a[data-testid="open-sub-nav"]',
+  /**
+   * Selector de dominio de la cabecera ("Domains:" + TreeSelect). Solo aparece en las vistas de datos (p. ej. el
+   * listado de una entidad), no en el dashboard ni en Settings. Lista los dominios del usuario; el elegido se guarda en
+   * `localStorage.selectedDomain` y la app recarga la vista con la cabecera `domain` nueva.
+   */
+  domainSelector: '#mainDomainSelector .p-treeselect',
   toast: SEL.toast,
 } as const;
 
 export type Language = 'en' | 'es';
+
+export interface SidebarItem {
+  name: string;
+  href: string;
+  /** Atributo `d` del primer `<path>` del icono. */
+  icon: string;
+}
+
+export interface SidebarSection {
+  name: string;
+  items: SidebarItem[];
+}
+
+/**
+ * Inicio del trazo del icono de cada tipo de ítem del menú lateral (QA Regression, 2026-12-18): las entidades
+ * (`/dashboard/entity/<id>`) usan un icono de documento y los reportes (`/dashboard/<reportId>`) uno de gráfico.
+ */
+export const SIDEBAR_ICON = {
+  entity: 'M7.81 2H16.191',
+  report: 'M16.0756 2H1',
+} as const;
 
 export interface UserMenuItem {
   text: string;
@@ -179,6 +207,54 @@ export class AppShell {
     }
     await this.clickMarked(link, `el ítem "${item}" del menú lateral`);
     await waitUntil(this.page, `location.pathname === ${JSON.stringify(href)}`, timeout);
+  }
+
+  /**
+   * Secciones (categorías) del menú lateral con sus ítems: nombre, `href` y el `d` del primer trazo de su icono SVG
+   * (cada tipo de recurso usa su propio icono; ver SIDEBAR_ICON). Espera a que el menú tenga alguna sección.
+   */
+  async sidebarSections(timeout = 20_000): Promise<SidebarSection[]> {
+    await waitUntil(this.page, `document.querySelector('${SHELL_SEL.sidebarSection}')`, timeout);
+    await this.page.wait(500);
+    return evalJson<SidebarSection[]>(
+      this.page,
+      `[...document.querySelectorAll('${SHELL_SEL.sidebarSection}')].map(a => ({
+        name: a.querySelector('.item-name')?.textContent.trim() ?? '',
+        items: [...(a.closest('li')?.querySelector(':scope > ul.sub-nav')?.querySelectorAll('a.nav-link') ?? [])].map(l => ({
+          name: l.querySelector('.item-name')?.textContent.trim() ?? '',
+          href: l.getAttribute('href') ?? '',
+          icon: l.querySelector('svg path')?.getAttribute('d') ?? '',
+        })),
+      }))`,
+    );
+  }
+
+  // ── Selector de dominio ────────────────────────────────────────────────────────
+
+  private get domainTree(): TreeSelect {
+    return new TreeSelect(this.page, SHELL_SEL.domainSelector);
+  }
+
+  /** Dominio elegido en la cabecera ('' si la vista no muestra el selector). */
+  async currentDomain(): Promise<string> {
+    return this.page.evaluate<string>(`document.querySelector('${SHELL_SEL.domainSelector} .p-treeselect-label')?.innerText.trim() ?? ''`);
+  }
+
+  /** Opciones del selector de dominio. */
+  async domainOptions(): Promise<string[]> {
+    return this.domainTree.getOptions();
+  }
+
+  /** Elige un dominio en la cabecera y espera a que quede guardado como dominio seleccionado. */
+  async switchDomain(name: string, domainId: string): Promise<void> {
+    await waitUntil(this.page, `document.querySelector('${SHELL_SEL.domainSelector}')`, 15_000);
+    await this.domainTree.select(name);
+    await waitUntil(
+      this.page,
+      `(() => { let d = localStorage.getItem('selectedDomain'); try { const j = JSON.parse(d); d = j?.id ?? j?.value ?? j; } catch {} return d === ${JSON.stringify(domainId)}; })()`,
+      10_000,
+    );
+    await waitUntil(this.page, `document.querySelector('${SHELL_SEL.domainSelector} .p-treeselect-label')?.innerText.trim() === ${JSON.stringify(name)}`, 10_000);
   }
 
   /** Marca el elemento de `expression` con un atributo temporal y lo pulsa con un clic real sin obstáculos. */
