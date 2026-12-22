@@ -201,7 +201,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR0910 | Categories | @core | Borrar una categoría y recibir 404 | Existe | 20 s |
 | TR1195 | Entities | @core | Editar un registro con PATCH | Existe: `entities.spec` | 20 s |
 | TR0869 | Entities | @core | Borrar un registro con confirmación y un solo DELETE | Existe | 20 s |
-| TR0839 | Entities | @core | Bloquea guardar si faltan campos requeridos | **Falta** | 15 s |
+| TR0839 | Entities | nightly (candidato a @core) | Bloquea guardar si faltan campos requeridos | Existe sin tag: `entities-extended.spec` (Fase 6). Se evalúa en nightly antes de subirlo a `@core` | 15 s |
 | TR0847 | Entities | @core @relations | Alta con varios campos de relación | **Falta** | 30 s |
 | TR0848 | Entities | @core @relations | Modificar las relaciones de un registro existente | **Falta** | 30 s |
 | TR0941/0942 | Entities | @core @relations | M:M: asociar uno o varios registros | **Falta** | 30 s |
@@ -290,10 +290,26 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 - **Workflows completo:** nodos Schedule, String Template, Advanced Filter, Record Selector, Map y Role Manager (TR1300–1304, TR1366, TR1372–1376, TR1455–1467, TR1514–1517).
 - **Reports pesados o visuales:** más de 1M de filas (TR1578), concurrencia y cancelación (TR1577/1579), mapeo de colores (TR1471–1475), arrastrar widgets (TR1512), scroll de dropdowns (TR1133).
 - **Paginación, orden y "rows per page"** en Roles, Domains y Users (TR1006–1013, TR1273, TR1031, TR0642, TC1526).
+- **Entities ampliado (Fase 6):** paginación, tamaño de página, orden, filtros combinados y campos requeridos (ver la tabla siguiente).
 - **UI y accesibilidad:** cobertura de dark mode (TR1482–1484, TR1585), i18n completo (TR1582), alineación (TR1449), lector de pantalla (TR1553).
 - **Rendimiento y archivos grandes:** latencia y `limit` enorme, TR1519, TR1589, TR1592 (espera de 5 min).
 - **Casos destructivos o con sistema operativo:** Delete All (TR1365), push y permiso nativo (TR1494/1495), el `beforeunload` de TC1600.
 - **Manual o fuera de CI:** reset de contraseña por email (TR1562–1565), fuentes de datos externas (TR0570–0573, TR0722), regresión visual (TR1599) y TR0565, que está obsoleto.
+
+### Fase 6: Entities ampliado (2026-12-22)
+
+Archivo: `tests/entities/entities-extended.spec.ts`. Sin tags, así que solo corre en nightly. Usa registros temporales `qa_e2e_ext_*` y no depende de self-relations. Verificado solo en qaregression: 7 pasan y 1 es fallo esperado, en ~110 s.
+
+| ID | Tipo | Qué valida | Estado | Tiempo |
+|---|---|---|---|---|
+| EXT-PAG-01 | UI | Next, Last, Previous y First recorren el listado sin repetir ni perder registros | Existe | 6 s |
+| EXT-PAG-02 | UI | Al cambiar "Rows per page" se conserva la página si sigue existiendo; si no, se vuelve a una válida | Existe (comportamiento actual, por confirmar con producto) | 5 s |
+| EXT-SORT-01 | UI | El orden de una columna numérica usa el valor y abarca todas las páginas | Existe | 8 s |
+| TR1205 | UI | Filtro, orden, tamaño y página se conservan tras "Cancel" en la edición y al recargar | Existe (parcial: falta la pestaña de relación) | 11 s |
+| EXT-FILT-01 | UI | Dos condiciones con And / Or, y quitar un filtro activo | Existe (los grupos siguen en TR1326, §4.3) | 28 s |
+| TR0839 | UI | Un campo requerido vacío muestra el error y bloquea "Add" y "Update" | Existe (candidato a `@core`) | 15 s |
+| EXT-API-01 | API | Registros: páginas ordenadas y filtradas, página fuera de rango y parámetros inválidos (400 sin SQL) | Existe | 1 s |
+| EXT-API-02 | API | `GET /entities/?version=active&limit=1&page=1` devuelve 200 | `it.fails`: BUG-12, punto 3 (hoy 500) | < 1 s |
 
 ---
 
@@ -314,6 +330,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | `dashboard/dashboard.spec.ts` | `TC1424 – Happy Path` | `@core` (la sesión en español queda en nightly) |
 | `domains/domains.spec.ts` | `Settings › Domains` | `@core` |
 | `entities/entities.spec.ts` | Bloque completo | `@core`; además `@smoke` en TR0857 y `@security` en TR0872 |
+| `entities/entities-extended.spec.ts` | Bloque completo (Fase 6, 2026-12-22) | nightly |
 | `categories/categories.spec.ts` | Los 2 bloques | `@core`; además `@security` en TR1102 |
 | `notifications/notifications.spec.ts` | TC1186, TC1187/1188, TC1189, TC1190 | `@core` |
 | | TC1353 (bloque User B) | `@core` |
@@ -381,7 +398,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 46 | 22 | 24 | 2 |
 | `@studio-schema` | 9 | 0 | 9 | 0 |
-| Sin tag (solo nightly) | 54 | — | — | — |
+| Sin tag (solo nightly) | 62 | — | — | — |
 
 **Cómo se contó:** `vitest list` omite los tests que quedan dentro de un `describe.skipIf(...)` en esta versión, aunque la condición sea falsa. Esto pasa con `reports.spec` (8), `studio.spec` (9) y el bloque de User B de notifications. Esos bloques se contaron sobre el código y se sumaron al resultado de `vitest list`. Al ejecutarse, cada bloque corre solo si se cumple su gate: el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
