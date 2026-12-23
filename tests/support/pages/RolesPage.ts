@@ -26,6 +26,8 @@
  *    "Category added successfully."); desmarcar → `DELETE` del mismo recurso (toast "Category removed successfully.").
  *  - Select Users: marcar → `PUT /api/v1/roles/{id}/users/{userId}` (toast "User added successfully."); desmarcar →
  *    `DELETE` del mismo recurso (toast "User removed successfully.").
+ *  - Select Permissions (2026-12-23): si el rol no tiene ningún dominio, "Save Changes" no envía el POST: abre el
+ *    modal "No domain assigned to this role" ("Cancel" / "Save without domain" / "Assign Domain & Save").
  *
  * Esperas de red: si la página registra sus peticiones en `window.__reqs` (`{ method, url, status }`, status 0
  * mientras está pendiente; ver TRACK en roles.spec.ts y tests/support/network.ts), la carga del listado exige
@@ -33,7 +35,7 @@
  */
 import { evalJson, waitUntil, waitUntilClickable, type Page } from '../datascend';
 import { AppShell } from './AppShell';
-import { MODAL_SEL } from './ConfirmModal';
+import { ConfirmModal, MODAL_SEL } from './ConfirmModal';
 import { FILTER_SEL, FilterDrawer } from './FilterDrawer';
 import { SettingsListPage } from './SettingsListPage';
 
@@ -109,6 +111,12 @@ export const PERMISSIONS_SEL = {
   footerButton: `${WORKSPACE} .permission-footer__actions button`,
   save: `${WORKSPACE} .permission-footer__save-button`,
   cancel: `${WORKSPACE} .permission-footer__actions button.btn-outline-secondary`,
+} as const;
+
+/** Modal que abre "Save Changes" cuando el rol no tiene ningún dominio asignado. */
+export const NO_DOMAIN_MODAL = {
+  title: 'No domain assigned to this role',
+  saveWithoutDomain: 'Save without domain',
 } as const;
 
 export type RoleTab = 'basic-info' | 'select-permissions' | 'select-domains' | 'select-categories' | 'select-users';
@@ -844,6 +852,27 @@ export class PermissionWorkspace {
     await waitUntil(this.page, `!document.querySelector('${PERMISSIONS_SEL.save}')?.disabled`);
     await waitUntilClickable(this.page, PERMISSIONS_SEL.save);
     await this.page.find(PERMISSIONS_SEL.save).click();
+  }
+
+  /**
+   * Guarda los permisos de un rol SIN dominios: pulsa "Save Changes", comprueba el título del modal
+   * "No domain assigned to this role" y pulsa "Save without domain". Falla si el modal no aparece o es otro.
+   * No espera la petición ni el toast (igual que `save`).
+   */
+  async saveWithoutDomain(): Promise<void> {
+    const modal = new ConfirmModal(this.page);
+    await this.save();
+    await modal.waitForVisible({ ready: MODAL_SEL.title });
+    const title = (await modal.title()).trim();
+    if (title !== NO_DOMAIN_MODAL.title) {
+      throw new Error(`Se esperaba el modal "${NO_DOMAIN_MODAL.title}" y se abrió "${title}"`);
+    }
+    await clickElement(
+      this.page,
+      `[...document.querySelectorAll('${MODAL_SEL.footer} button')].find(b => b.innerText.trim() === ${JSON.stringify(NO_DOMAIN_MODAL.saveWithoutDomain)})`,
+      `"${NO_DOMAIN_MODAL.saveWithoutDomain}" en el modal "${title}"`,
+    );
+    await modal.waitForClosed();
   }
 
   /** Espera a que termine el guardado: botón no ocupado y sin cambios pendientes. */

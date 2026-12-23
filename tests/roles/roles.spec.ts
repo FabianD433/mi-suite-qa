@@ -12,8 +12,10 @@
  *
  * Diferencias entre el CSV y qa2 (verificadas en la app el 2026-12-09):
  *  - TC1499: la sección de permisos del Configurator se llama "General Configurator Specific Permissions" y
- *    solo contiene "Custom queries" (Reports); "Workflow" y "Role" aparecen en la sección "System Entities".
- *    El CSV espera Workflows, Reports y Roles dentro de la sección del Configurator.
+ *    contiene "Workflow", "Role" y "Custom queries" (Reports), como espera el CSV. Hasta diciembre de 2026
+ *    "Workflow" y "Role" aparecían en "System Entities"; cambio intencionado, confirmado el 2026-12-23.
+ *  - TC1499: la nueva UI añade la pestaña "Quick Access" al detalle del rol y la acción global
+ *    "Enable Minimum Permissions" (intencionado, confirmado el 2026-12-23).
  *  - TC1499: las secciones reales son Basic Access, Internal Entities, "External Entities from source <origen>"
  *    (una por origen externo), General Configurator Specific Permissions y System Entities (el CSV cita como
  *    ejemplo "Core Access, Document Management, System Logs").
@@ -22,6 +24,8 @@
  *  - TC1502: "Grant System Access" activa todos los toggles, también los de entidades internas y externas;
  *    "Full Data Access" activa solo las entidades internas y externas.
  *  - TC1502/TC1503: el toast de guardado es "Succesfully updated permissions." (sic).
+ *  - TC1502/TC1503/TC1600: los roles temporales no tienen dominio, así que "Save Changes" abre el modal
+ *    "No domain assigned to this role"; los casos continúan con "Save without domain" (visto el 2026-12-23).
  *  - TC1600: la navegación "Settings → Roles" se hace por el menú superior de la cabecera. El aviso nativo al
  *    recargar es el diálogo `beforeunload` del navegador (se captura con Vibium y se descarta).
  */
@@ -47,14 +51,14 @@ const PAGE_SIZE = 10;
 const T = {
   rolesTitle: 'Roles',
   addRole: 'Add Role',
-  roleTabs: ['Basic Information', 'Select Permissions', 'Select Domains', 'Select Categories', 'Select Users'],
+  roleTabs: ['Basic Information', 'Select Permissions', 'Select Domains', 'Select Categories', 'Select Users', 'Quick Access'],
   searchPlaceholder: 'Search entities',
   typeOptions: [
     { value: 'system', label: 'System' },
     { value: 'internal', label: 'Internal' },
     { value: 'external', label: 'External' },
   ],
-  globalActions: ['Grant System Access', 'Remove All Permissions', 'Full Data Access'],
+  globalActions: ['Enable Minimum Permissions', 'Grant System Access', 'Remove All Permissions', 'Full Data Access'],
   sectionActions: ['Assign All', 'Revoke All'],
   footerButtons: ['Cancel', 'Save Changes'],
   unsaved: 'Unsaved changes',
@@ -445,12 +449,12 @@ describe('Settings › Roles › Select Permissions', () => {
       expect(labels.filter(isExternal).sort()).toEqual(expected.sort());
     });
 
-    it('hay una sección de permisos específicos del Configurator (Custom queries / Reports); Workflow y Role están en System Entities', async () => {
+    it('hay una sección de permisos específicos del Configurator (Workflow, Role y Custom queries / Reports)', async () => {
       const sections = await ws.sections();
       const configurator = sections.find((s) => s.label === S.configurator);
-      expect(configurator?.rows.map((r) => r.name)).toContain('Custom queries');
+      expect(configurator?.rows.map((r) => r.name)).toEqual(expect.arrayContaining(['Workflow', 'Role', 'Custom queries']));
       const system = sections.find((s) => s.label === S.system);
-      expect(system?.rows.map((r) => r.name)).toEqual(expect.arrayContaining(['Workflow', 'Role']));
+      expect(system?.rows.map((r) => r.name).filter((n) => n === 'Workflow' || n === 'Role')).toEqual([]);
     });
   });
 
@@ -583,7 +587,7 @@ describe('Settings › Roles › Select Permissions', () => {
     it('"Save Changes" guarda todos los cambios en una sola petición y muestra una notificación de éxito', async () => {
       const expectedChecked = await ws.checkedCount();
       await resetTracking(ctx.page);
-      await ws.save();
+      await ws.saveWithoutDomain(); // el rol temporal no tiene dominios
 
       const req = await waitForReq(ctx.page, 'POST', saveUrl(ctx.role.id));
       expect(req.status, `${req.url} → ${req.resp ?? ""} (body: ${req.body ?? ""})`).toBe(200);
@@ -609,7 +613,7 @@ describe('Settings › Roles › Select Permissions', () => {
     beforeAll(async () => {
       ({ ws } = await openPermissions(ctx.page, ctx.role));
       before = checkedBySection(await ws.sections());
-      expect(before[S.system]).toBe(1);
+      expect(before[S.configurator]).toBe(1); // semilla: Role › Get
       internalRow = (await ws.section(S.internal))!.rows[0].name;
     });
 
@@ -638,7 +642,7 @@ describe('Settings › Roles › Select Permissions', () => {
 
     it('"Save Changes" guarda los cambios de todas las secciones en una sola petición con notificación', async () => {
       await resetTracking(ctx.page);
-      await ws.save();
+      await ws.saveWithoutDomain(); // el rol temporal no tiene dominios
       const req = await waitForReq(ctx.page, 'POST', saveUrl(ctx.role.id));
       expect(req.status, `${req.url} → ${req.resp ?? ""} (body: ${req.body ?? ""})`).toBe(200);
       await new AppShell(ctx.page).waitForToast(T.saved);
@@ -687,7 +691,7 @@ describe('Settings › Roles › Select Permissions', () => {
      * Pulsa "Save Changes" con el cambio pendiente y devuelve el POST de guardado ya respondido.
      *
      * Antes del clic asegura el registro de peticiones/toasts en el documento actual (`ensureTracking`) y
-     * `ws.save()` espera a que el botón esté habilitado. En CI se vio que el POST no llegaba a registrarse
+     * `ws.saveWithoutDomain()` espera a que el botón esté habilitado y responde al modal de rol sin dominio. En CI se vio que el POST no llegaba a registrarse
      * en `window.__reqs`; si pasa:
      *  - con el POST en vuelo (status 0), se espera más (el backend puede ir lento);
      *  - si la SPA recargó el documento (se pierden el cambio y el registro), se reabre "Select Permissions",
@@ -703,11 +707,13 @@ describe('Settings › Roles › Select Permissions', () => {
         await resetTracking(ctx.page);
         await shell.trackToasts();
         const reloaded = await markDocument(ctx.page);
-        await ws.save();
         try {
+          await ws.saveWithoutDomain();
           await waitUntil(ctx.page, sent, 15_000);
           return await waitForReq(ctx.page, 'POST', saveUrl(ctx.role.id), 30_000);
         } catch (e) {
+          // Un modal abierto (otro distinto, o el de dominio sin cerrarse) no es un clic perdido: no se reintenta.
+          if (await modal().isOpen().catch(() => false)) throw e;
           const didReload = await reloaded();
           const footer = await ws.footer().catch(() => null);
           const seen = await reqs(ctx.page).catch(() => []);

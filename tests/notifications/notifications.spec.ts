@@ -223,15 +223,15 @@ describe('Notifications', () => {
     });
 
     it('la campana aparece en la cabecera, es accesible y clicable', async () => {
-      const bell = await evalJson<{ inHeader: boolean; role: string | null; label: string | null; svg: boolean; visible: boolean; cursor: string }>(
+      const bell = await evalJson<{ inHeader: boolean; isButton: boolean; label: string | null; svg: boolean; visible: boolean; cursor: string }>(
         page,
         `(() => { const e = document.querySelector('${N.bell}'); const r = e.getBoundingClientRect();
-          return { inHeader: !!e.closest('${SHELL_SEL.header}'), role: e.getAttribute('role'),
+          return { inHeader: !!e.closest('${SHELL_SEL.header}'), isButton: e.tagName === 'BUTTON' || e.getAttribute('role') === 'button',
             label: e.getAttribute('aria-label'), svg: !!e.querySelector('svg'),
             visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.right <= innerWidth,
             cursor: getComputedStyle(e).cursor }; })()`,
       );
-      expect(bell).toMatchObject({ inHeader: true, role: 'button', label: 'Notifications', svg: true, visible: true });
+      expect(bell).toMatchObject({ inHeader: true, isButton: true, label: 'Notifications', svg: true, visible: true });
 
       await new NotificationsDrawer(page).clickBell();
     });
