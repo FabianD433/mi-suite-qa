@@ -441,7 +441,7 @@ describe('Entities ampliado · API de paginación', () => {
     await http?.remove(RECORD.id, byNumber);
   });
 
-  it('EXT-API-01 – registros: las páginas ordenadas y filtradas cubren el total; fuera de rango da vacío y un parámetro inválido, 400', async () => {
+  it('EXT-API-01 – registros: las páginas ordenadas y filtradas cubren el total; fuera de rango o con limit=0 da vacío y un parámetro inválido, 400', async () => {
     const seen: string[] = [];
     for (let p = 1; p <= 3; p++) {
       const r = await http.list(RECORD.id, `limit=4&page=${p}&sort_field=${NUMBER_FIELD}&sort_direction=desc`, RECORD.textField, run);
@@ -454,8 +454,13 @@ describe('Entities ampliado · API de paginación', () => {
     const beyond = await http.list(RECORD.id, 'limit=4&page=99', RECORD.textField, run);
     expect([beyond.status, beyond.json.data, beyond.json.pagination.recordsTotal, beyond.json.pagination.hasNextPage]).toEqual([200, [], TOTAL, false]);
 
+    // `limit=0` es válido (el backend exige un entero >= 0): devuelve el total sin registros.
+    const countOnly = await http.list(RECORD.id, 'limit=0&page=1', RECORD.textField, run);
+    expect(countOnly.status, `limit=0&page=1 → ${countOnly.text.slice(0, 200)}`).toBe(200);
+    expect(countOnly.json.data).toEqual([]);
+    expect(countOnly.json.pagination).toMatchObject({ recordsTotal: TOTAL, limit: 0 });
+
     for (const query of [
-      'limit=0&page=1',
       'limit=-1&page=1',
       'limit=abc&page=1',
       'limit=4&page=0',
