@@ -758,6 +758,13 @@ describe('P0 · Validación de datos inválidos @api-critical', () => {
     expectControlledError(res, [400, 422]);
   });
 
+  // Mismo grupo que BUG-01b, para el orden: `sort_field` también es un identificador de columna y debe validarse
+  // antes de llegar a la consulta (verificado en QA Regression el 2026-12-24).
+  it('GET /roles con sort_field inexistente → 400 (sin error SQL)', async () => {
+    const res = await get('/api/v1/roles/?sort_field=non_existent_column&sort_direction=asc');
+    expectControlledError(res, [400]);
+  });
+
   // BUG-01c: el id de ruta no se validaba como UUID → 500 con
   // `select TRUE from "dasec"."user" where "id" = $1 … invalid input syntax for type uuid`.
   it('GET /users/{id} con id no-UUID → 400/404 (sin error SQL)', async () => {
