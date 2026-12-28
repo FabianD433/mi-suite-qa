@@ -194,11 +194,23 @@ describe('Entities ampliado · UI (registros temporales)', () => {
       waitForValue: () =>
         waitUntil(page, `(() => { const l = document.querySelector('${select.labelSelector}'); return l && !l.classList.contains('p-placeholder'); })()`, 20_000),
       async clear(): Promise<void> {
-        const current = await select.label();
-        await select.open();
-        // PrimeReact deselecciona la opción activa al pulsarla.
-        await page.find(`${TreeSelect.option(current)} .p-treenode-content`).click();
-        await waitUntil(page, `document.querySelector('${select.labelSelector}')?.classList.contains('p-placeholder')`, 5_000);
+        const empty = `document.querySelector('${select.labelSelector}')?.classList.contains('p-placeholder')`;
+        // Si el formulario se repinta, el panel puede cerrarse entre `open()` y el clic: se reabre y se reintenta.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const current = await select.label();
+            await select.open();
+            // PrimeReact deselecciona la opción activa al pulsarla.
+            await page.find(`${TreeSelect.option(current)} .p-treenode-content`, { timeout: 5_000 }).click({ timeout: 5_000 });
+            await waitUntil(page, empty, 5_000);
+            break;
+          } catch (e) {
+            // El clic pudo registrarse con retraso: no repetirlo, volvería a seleccionar la opción.
+            if (await page.evaluate<boolean>(`!!(${empty})`)) break;
+            if (attempt >= 3) throw e;
+            await select.close();
+          }
+        }
         if (await select.isOpen()) await select.close();
         await waitUntil(page, `(${error}) !== ''`, 5_000).catch(() => undefined);
       },
@@ -409,6 +421,7 @@ describe('Entities ampliado · UI (registros temporales)', () => {
     await navigate(page, `${form.path}/${id}`);
     await form.formLabels();
     await field.waitForValue();
+    await waitUntil(page, `document.querySelector('${MAIN} [name="${TICKET.titleField}"]')?.value === ${JSON.stringify(title)}`, 20_000);
     await form.fillText(TICKET.titleField, `${title}_changed`);
     await resetTracking(page);
     await expectBlocked('Update');
