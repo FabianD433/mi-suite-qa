@@ -318,13 +318,13 @@ Archivo: `tests/entities/entities-extended.spec.ts`. Sin tags, así que solo cor
 
 ### Fase 7: Workflows ampliado (2026-12-22)
 
-Archivo: `tests/workflows/workflows-extended.spec.ts`. Sin tags, así que solo corre en nightly. No cambia el esquema ni depende de self-relations. Usa datos temporales `qa_e2e_wf_*`, y cada workflow activo lleva un filtro por el título de su propio registro para no reaccionar a datos ajenos. Verificado solo en qaregression: 7 pasan y 1 es fallo esperado, en ~75 s.
+Archivo: `tests/workflows/workflows-extended.spec.ts`. WF-API-01, 02 y 03 llevan `@core` desde el 2026-12-28 y corren en cada push a `main`; el resto no lleva tag y solo corre en nightly. No cambia el esquema ni depende de self-relations. Usa datos temporales `qa_e2e_wf_*`, y cada workflow activo lleva un filtro por el título de su propio registro para no reaccionar a datos ajenos. Verificado solo en qaregression: 7 pasan y 1 es fallo esperado, en ~75 s.
 
 | ID | Tipo | Qué valida | Estado | Tiempo |
 |---|---|---|---|---|
-| WF-API-01 | API | Crear, leer, editar y borrar un workflow básico; la definición persiste | Existe | 2 s |
-| WF-API-02 | API | "Record Created" (after) actualiza el registro que cumple el filtro; desactivado no se ejecuta | Existe | 5 s |
-| WF-API-03 | API | "Record Created" (before) + "Throw Error" impide el alta con el status y el mensaje configurados | Existe | 2 s |
+| WF-API-01 | API | Crear, leer, editar y borrar un workflow básico; la definición persiste | Existe (`@core`) | 2 s |
+| WF-API-02 | API | "Record Created" (after) actualiza el registro que cumple el filtro; desactivado no se ejecuta | Existe (`@core`) | 5 s |
+| WF-API-03 | API | "Record Created" (before) + "Throw Error" impide el alta con el status y el mensaje configurados | Existe (`@core`) | 2 s |
 | WF-API-04 | API | 7 definiciones inválidas responden 400, sin errores internos y sin crear nada | Existe | 1 s |
 | WF-API-05 | API | Un `type` fuera del enum responde 400 | `it.fails`: BUG-14 (hoy 500) | < 1 s |
 | WF-API-06 | API | Un usuario sin roles recibe 403 al leer, crear, editar, duplicar y borrar | Existe | 4 s |
@@ -354,7 +354,8 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | `domains/domains.spec.ts` | `Settings › Domains` | `@core` |
 | `entities/entities.spec.ts` | Bloque completo | `@core`; además `@smoke` en TR0857 y `@security` en TR0872 |
 | `entities/entities-extended.spec.ts` | Bloque completo (Fase 6, 2026-12-22) | nightly |
-| `workflows/workflows-extended.spec.ts` | Los 2 bloques (Fase 7, 2026-12-22) | nightly |
+| `workflows/workflows-extended.spec.ts` | WF-API-01, WF-API-02 y WF-API-03 (en cada `it`, 2026-12-28) | `@core` |
+| | El resto de los 2 bloques (Fase 7, 2026-12-22) | nightly |
 | `categories/categories.spec.ts` | Los 2 bloques | `@core`; además `@security` en TR1102 |
 | `notifications/notifications.spec.ts` | TC1186, TC1187/1188, TC1189, TC1190 | `@core` |
 | | TC1353 (bloque User B) | `@core` |
@@ -400,6 +401,23 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 - Ninguno lleva `@smoke`.
 - En `nightly`, `studio.spec` crea y borra entidades. Por BUG-12, cada alta puede tardar unos 125 s (el `524`).
 
+#### Qué corre un push a `main`
+
+| | API | E2E | Total | `it.fails` |
+|---|---|---|---|---|
+| Local: `npm run test:core` | 8 (`@smoke`) | 145 | **153** | 2 |
+| CI: push a `main` | 96 (`@api-critical`) | 145 | **241** | 11 |
+
+Los 8 tests de API de `test:core` también llevan `@api-critical`, así que el push incluye todo lo de `test:core` más 88 tests de API. Para reproducir en local la misma selección que un push:
+
+```bash
+npm run test:api-critical
+npm run test:core -- --exclude "tests/APIs/**"
+```
+
+- Son tests seleccionados, no ejecutados. `studio.spec.ts` (9) se omite sin `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, que el push fija en `false`. TC1353 (notifications) se omite sin las credenciales de User B.
+- `reports-critical.spec.ts` (25) no corre en el push: solo lleva `@reports-critical`. En CI corre en `nightly` y en el modo manual `reports-critical`.
+
 ### Fixture de Reports (`Exploratory/reports-fixture/`)
 
 - `setup.mjs` es idempotente y está fijo a qaregression.
@@ -412,22 +430,24 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 - Para recrearlo: `DATASCEND_ALLOW_SCHEMA_CHANGES=true node Exploratory/reports-fixture/setup.mjs`. Sin esa variable, el script se detiene antes de cambiar el esquema.
 - `reports-critical.spec.ts` no usa el usuario OwnOnly, sino usuarios temporales con el rol del fixture. Así corre en CI sin secretos nuevos.
 
-### Conteo por tag (tests de Vitest existentes)
+### Conteo por tag (tests de Vitest existentes, 2026-12-28)
+
+**Total: 352 tests** en 19 archivos (129 de API y 223 de E2E), con 20 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
-| `@smoke` | 17 | 7 | 10 | 0 |
-| `@core` (incluye smoke) | 134 | 7 | 127 | 0 |
-| `@api-critical` | 66 | 66 | 0 | 5 |
+| `@smoke` | 18 | 8 | 10 | 0 |
+| `@core` (incluye smoke) | 153 | 8 | 145 | 2 |
+| `@api-critical` | 96 | 96 | 0 | 9 |
 | `@reports-critical` | 33 | 25 | 8 | 3 |
 | `@relations` | 1 | 0 | 1 | 0 |
-| `@security` | 46 | 22 | 24 | 2 |
+| `@security` | 72 | 44 | 28 | 7 |
 | `@studio-schema` | 9 | 0 | 9 | 0 |
-| Sin tag (solo nightly) | 70 | — | — | — |
+| Sin tag (solo nightly) | 82 | 4 | 78 | 4 |
 
-**Cómo se contó:** `vitest list` omite los tests que quedan dentro de un `describe.skipIf(...)` en esta versión, aunque la condición sea falsa. Esto pasa con `reports.spec` (8), `reports-critical.spec` (25), `studio.spec` (9) y el bloque de User B de notifications. Esos bloques se contaron sobre el código y se sumaron al resultado de `vitest list`. Al ejecutarse, cada bloque corre solo si se cumple su gate: el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
+**Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** 134 tests son ~85 % del E2E actual. Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 145 tests de E2E son ~65 % del E2E actual (223). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 

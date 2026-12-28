@@ -1,6 +1,6 @@
 # QA Automation Suite - DatAscend (`mi-suite-qa`)
 
-Suite de pruebas automatizadas **API + End-to-End (E2E)** para la plataforma **DatAscend** (`qa2.datascend.net`), desarrollada en **TypeScript**, **Vitest** y **Vibium (WebDriver BiDi)** bajo arquitectura **Page Object Model (POM)** e integrada con **GitHub Actions**.
+Suite de pruebas automatizadas **API + End-to-End (E2E)** para la plataforma **DatAscend** (`qaregression.datascend.net`), desarrollada en **TypeScript**, **Vitest** y **Vibium (WebDriver BiDi)** bajo arquitectura **Page Object Model (POM)** e integrada con **GitHub Actions**.
 
 ---
 
@@ -39,10 +39,10 @@ npm install
 ```
 
 ### 3. Configurar Variables de Entorno (`.env`)
-Crea un archivo `.env` en la raíz del proyecto (al mismo nivel que `package.json`, excluido de Git) y agrega las credenciales de acceso a QA2:
+Crea un archivo `.env` en la raíz del proyecto (al mismo nivel que `package.json`, excluido de Git) y agrega las credenciales de acceso a QA Regression:
 
 ```env
-DATASCEND_URL=[https://qa2.datascend.net](https://qa2.datascend.net)
+DATASCEND_BASE_URL=https://qaregression.datascend.net
 DATASCEND_EMAIL=tu_usuario@dominio.com
 DATASCEND_PASSWORD=tu_contraseña
 # NOTIFICATIONS_DESTRUCTIVE=false # Cambiar a true solo para pruebas destructivas reales
@@ -62,12 +62,32 @@ npm run test:api
 *(O directamente con `npx vitest run tests/APIs`)*
 
 ### 🟢 Suite E2E Completa (En Serie)
-Ejecuta todos los módulos E2E (`login`, `dashboard`, `settings`, `users`, `notifications`) de forma secuencial para evitar colisiones de sesión en QA2:
+Ejecuta todos los módulos E2E (`login`, `dashboard`, `settings`, `users`, `notifications`) de forma secuencial para evitar colisiones de sesión en QA Regression:
 ```bash
 npx vitest run --exclude "tests/APIs/**" --no-file-parallelism
 ```
 
-> ⚠️ **Advertencia operativa:** Evita ejecutar la suite E2E en local mientras haya un workflow activo corriendo en GitHub Actions, ya que ambos comparten la misma cuenta administrativa en `qa2.datascend.net` y pueden pisar preferencias de idioma, tema o datos de prueba en curso.
+> ⚠️ **Advertencia operativa:** Evita ejecutar la suite E2E en local mientras haya un workflow activo corriendo en GitHub Actions, ya que ambos comparten la misma cuenta administrativa en `qaregression.datascend.net` y pueden pisar preferencias de idioma, tema o datos de prueba en curso.
+
+### 🎯 Suites por tag y qué corre en cada push a `main`
+La suite tiene **352** tests. Conteos al 2026-12-28 (detalle en `docs/TEST_SUITES_STRATEGY.md`, §6):
+
+| Selección | Tests | `it.fails` |
+|---|---:|---:|
+| `@smoke` (`npm run test:smoke`) | 18 | 0 |
+| `@core`, incluye `@smoke` (`npm run test:core`) | 153 | 2 |
+| `@api-critical` (`npm run test:api-critical`) | 96 | 9 |
+| **Push a `main`** (96 de API + 145 de E2E) | **241** | 11 |
+| Nightly, todo (`npm run test:nightly`) | 352 | 20 |
+
+`npm run test:core` por sí solo **no** equivale a un push: en CI, la parte de API usa `@api-critical`. Para reproducir en local la misma selección:
+```bash
+npm run test:api-critical
+npm run test:core -- --exclude "tests/APIs/**"
+```
+
+* `studio.spec.ts` (9 tests) está en `@core`, pero se omite sin `DATASCEND_ALLOW_SCHEMA_CHANGES=true`. En CI solo se activa en `nightly`.
+* `reports-critical.spec.ts` (25 tests) no corre en el push: solo lleva `@reports-critical`. En CI corre en `nightly` y en el modo manual `reports-critical`.
 
 ### 🔍 Ejecutar un Módulo E2E Específico
 Si deseas validar únicamente una sección del sistema:
@@ -112,7 +132,7 @@ mi-suite-qa/
 ├── tests/
 │   ├── APIs/                         # Pruebas REST de contratos, auth y seguridad
 │   │   ├── critical-endpoints.api.spec.ts
-│   │   └── BACKEND_BUGS_REPORT.md    # Reporte técnico de defectos detectados en QA2
+│   │   └── BACKEND_BUGS_REPORT.md    # Reporte técnico de defectos detectados en QA2 y QA Regression
 │   ├── dashboard/
 │   │   └── dashboard.spec.ts         # Widgets, navegación principal y logout
 │   ├── notifications/

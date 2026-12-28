@@ -1,8 +1,10 @@
 /**
- * DatAscend (QA Regression) – Settings › Workflows: cobertura de nightly (Fase 7).
+ * DatAscend (QA Regression) – Settings › Workflows: cobertura ampliada (Fase 7).
  *
- * Sin tags a propósito: según docs/TEST_SUITES_STRATEGY.md (§1), lo que no lleva tag solo corre en nightly / full. La
- * paginación, el filtro por `type` y el `GET /workflow/{id}` con ids inválidos ya están en tests/APIs.
+ * WF-API-01, WF-API-02 y WF-API-03 llevan `@core`: son rápidos, no abren navegador y corren en cada push a `main`. El tag
+ * va en cada `it` y no en el `describe`, para no arrastrar al resto. Los demás no llevan tag a propósito: según
+ * docs/TEST_SUITES_STRATEGY.md (§1), solo corren en nightly / full. La paginación, el filtro por `type` y el
+ * `GET /workflow/{id}` con ids inválidos ya están en tests/APIs.
  *
  * SEGURIDAD DE DATOS: un workflow activo reacciona a los registros de todo el ambiente. Por eso cada workflow de este
  * spec lleva en su disparador un `filter` por el título del registro temporal que lo debe activar, y nunca se activa uno
@@ -235,7 +237,7 @@ describe('Workflows ampliado · API', () => {
     }
   });
 
-  it('WF-API-01 – ciclo de vida: crear, leer, editar y borrar un workflow básico, y su definición persiste', async () => {
+  it('@core WF-API-01 – ciclo de vida: crear, leer, editar y borrar un workflow básico, y su definición persiste', async () => {
     const body = noop(`${run}_crud`, `${run}_crud_rec`);
     const created = await http.create(body);
     expect(created).toMatchObject({ name: body.name, description: body.description, active: false, nodes: body.nodes, edges: body.edges });
@@ -252,7 +254,7 @@ describe('Workflows ampliado · API', () => {
     expect(await http.named(`${run}_crud`)).toEqual([]);
   });
 
-  it('WF-API-02 – "Record Created" (after) actualiza el registro que cumple el filtro, y desactivado no se ejecuta', async () => {
+  it('@core WF-API-02 – "Record Created" (after) actualiza el registro que cumple el filtro, y desactivado no se ejecuta', async () => {
     const title = `${run}_after`;
     const body = workflow(
       `${run}_wf_after`,
@@ -291,7 +293,7 @@ describe('Workflows ampliado · API', () => {
     expect((await http.recordData(whileOn))[ENTITY.statusField]).toBe('In progress');
   });
 
-  it('WF-API-03 – "Record Created" (before) + "Throw Error" impide el alta con el status y el mensaje configurados', async () => {
+  it('@core WF-API-03 – "Record Created" (before) + "Throw Error" impide el alta con el status y el mensaje configurados', async () => {
     const title = `${run}_before`;
     const message = 'Bloqueado por la suite QA';
     const wf = await http.create(
