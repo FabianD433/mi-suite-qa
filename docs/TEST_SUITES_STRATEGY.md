@@ -262,7 +262,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | API-REP-11 | Reports | @reports-critical | TR1350/1351: con User como base, `password` no se puede leer, filtrar, agregar ni unir | Existe (User) | 2 s |
 | API-REP-12 | Reports | @reports-critical | TR1362: un reporte asignado a dos roles del usuario aparece una sola vez en el listado | Existe | 1 s |
 | API-REP-13 | Reports | @reports-critical | Sin permiso de Custom queries: listar, leer, ejecutar y exportar dan 403 | Existe | 1 s |
-| API-REP-14 | Reports | @reports-critical | TR1323: el valor enviado en una variable filtra, y cambiarlo cambia el resultado | Existe (parcial): Today y primer y último día del mes (TR1319–1321) los resuelve el frontend, **faltan por E2E** | 1 s |
+| API-REP-14 | Reports | @reports-critical | TR1323: el valor enviado en una variable filtra, y cambiarlo cambia el resultado | Existe (parcial): Today y primer y último día del mes (TR1319–1321) los resuelve el frontend y se prueban por E2E en `reports-extended.spec` (RPX-07) | 1 s |
 | R-SMK-01 | Reports | @smoke @reports-critical | Abrir y ejecutar el reporte del fixture por UI | **Falta** | 20 s |
 | TR1504/1505/1508 | Reports | @core @reports-critical | Crear un reporte con variables y los 6 tipos de sección | Existe: `reports.spec` (solo qaregression) | 90 s |
 | TR1196 | Reports | @core @reports-critical | Apply Filters con una variable vuelve a ejecutar el reporte | Existe | 20 s |
@@ -270,10 +270,10 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1507/1112 | Reports | @core @reports-critical | Editar el tema y el ícono, y que persistan | Existe (va con el bloque porque es una secuencia con estado) | 40 s |
 | QB-01 (TR1225/1358) | Query Builder | @core @reports-critical | Dos LEFT a la misma entidad más un INNER: guardar, recargar y que alias y tipo persistan | **Falta** | 60 s |
 | TR1243/1245 | Reports | @core @reports-critical | Descarga del PDF y nombre del archivo | **Falta** | 30 s |
-| TR1574/1575 | Reports | @core @reports-critical | El CSV respeta filtros y orden y usa el patrón de nombre | **Falta** | 30 s |
+| TR1574/1575 | Reports | @core @reports-critical | El CSV respeta filtros y orden y usa el patrón de nombre | Existe con `@reports`: `reports-extended.spec` (RPX-03) | 30 s |
 | TR1576 | Reports | @reports-critical | CSV injection: `= + - @` llegan escapados | Existe (por API) | 3 s |
-| TR0929 | Reports | @core | El Home Report se ve en el dashboard | **Falta** | 20 s |
-| TR1162 | Reports | @reports | Duplicar mantiene la integridad de los datos | **Falta** | 30 s |
+| TR0929 | Reports | @core | El Home Report se ve en el dashboard | Existe con `@reports`: `reports-extended.spec` (RPX-08) | 20 s |
+| TR1162 | Reports | @reports | Duplicar mantiene la integridad de los datos | Existe: `reports-extended.spec` (RPX-01) | 30 s |
 | TR1271 | Reports | @reports | Reporte embebido en un registro con variables de contexto | **Falta** | 40 s |
 | TR1297/1532 | Reports | @reports | El Editable Card y la edición inline actualizan el registro | **Falta** | 45 s |
 | TR1295 | Reports | @reports | Variables de tipo selector | **Falta** | 30 s |
@@ -283,7 +283,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 
 **Por confirmar con el dev, sin test:** con 10, 20, 30 y un valor vacío, `count` da 3, pero `avg` da 15 y `min` da 0. Los vacíos cuentan como 0 en unas funciones y en otras no. API-REP-10 excluye los vacíos.
 
-`@reports-critical` reúne 15 casos de API (~50 s) y 6–8 de E2E (~4 min). `@reports` es el resto y va en nightly; ese tag todavía no se usa.
+`@reports-critical` reúne 15 casos de API (~50 s) y 6–8 de E2E (~4 min). `@reports` es el resto y va en nightly: `tests/reports/reports-extended.spec.ts` (Fase 9, 2026-12-28), con 8 casos y un `it.fails` (RPX-02b), ~2 min.
 
 ---
 
@@ -361,6 +361,7 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | | TC1353 (bloque User B) | `@core` |
 | `profile/profile.spec.ts` | Bloque completo (usuario temporal con estado) | `@core` |
 | `reports/reports.spec.ts` | `Settings › Reports (Report Builder)` | `@core @reports-critical` |
+| `reports/reports-extended.spec.ts` | Bloque completo (Fase 9, 2026-12-28) | `@reports` (nightly) |
 | `roles/role-assignments.spec.ts` | `Select Users` y `CRUD por UI` | `@core` (Select Domains y Select Categories quedan en nightly) |
 | `roles/roles.spec.ts` | TC1499 Listado y TC1600 | `@core` |
 | | TC1502 y TC1503 | `@core @security` |
@@ -433,7 +434,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 
 ### Conteo por tag (tests de Vitest existentes, 2026-12-28)
 
-**Total: 364 tests** en 20 archivos (129 de API y 235 de E2E), con 24 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 373 tests** en 21 archivos (129 de API y 244 de E2E), con 25 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
@@ -441,6 +442,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 | `@core` (incluye smoke) | 153 | 8 | 145 | 2 |
 | `@api-critical` | 96 | 96 | 0 | 9 |
 | `@reports-critical` | 33 | 25 | 8 | 3 |
+| `@reports` (solo nightly) | 9 | 0 | 9 | 1 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 72 | 44 | 28 | 7 |
 | `@studio-schema` | 21 | 0 | 21 | 4 |
@@ -448,7 +450,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** sus 145 tests de E2E son ~62 % del E2E actual (235). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 145 tests de E2E son ~59 % del E2E actual (244). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 
