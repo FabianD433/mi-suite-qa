@@ -367,6 +367,7 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | | TC1499 mockup, TC1500 y TC1501 | nightly |
 | `settings/settings.spec.ts` | TC1581 y TC1584 | `@core`; se quitó `@smoke` del test de formato de TC1584 |
 | `studio/studio.spec.ts` | Bloque completo (con gate) | `@core @studio-schema`; además `@relations` en la relación M:1 y `@security` en los permisos parciales |
+| `studio/studio-extended.spec.ts` | Bloque completo (con gate, Fase 8, 2026-12-28) | `@studio-schema` (nightly) |
 | `users/users.spec.ts` | TC1527, TC1528 y Ciclo de vida | `@core` |
 | | TR0977 | `@core @security` |
 | | TC1525 | `@security` (además del `@core` heredado) |
@@ -399,7 +400,7 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 
 - Los `it.fails` no bloquean: pasan mientras el defecto siga presente y el resumen los cuenta como "Expected fail".
 - Ninguno lleva `@smoke`.
-- En `nightly`, `studio.spec` crea y borra entidades. Por BUG-12, cada alta puede tardar unos 125 s (el `524`).
+- En `nightly`, `studio.spec` y `studio-extended.spec` crean y borran entidades. Por BUG-12, cada alta puede tardar unos 125 s (el `524`).
 
 #### Qué corre un push a `main`
 
@@ -432,7 +433,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 
 ### Conteo por tag (tests de Vitest existentes, 2026-12-28)
 
-**Total: 352 tests** en 19 archivos (129 de API y 223 de E2E), con 20 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 364 tests** en 20 archivos (129 de API y 235 de E2E), con 24 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
@@ -442,12 +443,12 @@ npm run test:core -- --exclude "tests/APIs/**"
 | `@reports-critical` | 33 | 25 | 8 | 3 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 72 | 44 | 28 | 7 |
-| `@studio-schema` | 9 | 0 | 9 | 0 |
+| `@studio-schema` | 21 | 0 | 21 | 4 |
 | Sin tag (solo nightly) | 82 | 4 | 78 | 4 |
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** sus 145 tests de E2E son ~65 % del E2E actual (223). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 145 tests de E2E son ~62 % del E2E actual (235). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 

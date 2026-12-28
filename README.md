@@ -70,7 +70,7 @@ npx vitest run --exclude "tests/APIs/**" --no-file-parallelism
 > ⚠️ **Advertencia operativa:** Evita ejecutar la suite E2E en local mientras haya un workflow activo corriendo en GitHub Actions, ya que ambos comparten la misma cuenta administrativa en `qaregression.datascend.net` y pueden pisar preferencias de idioma, tema o datos de prueba en curso.
 
 ### 🎯 Suites por tag y qué corre en cada push a `main`
-La suite tiene **352** tests. Conteos al 2026-12-28 (detalle en `docs/TEST_SUITES_STRATEGY.md`, §6):
+La suite tiene **364** tests. Conteos al 2026-12-28 (detalle en `docs/TEST_SUITES_STRATEGY.md`, §6):
 
 | Selección | Tests | `it.fails` |
 |---|---:|---:|
@@ -78,7 +78,7 @@ La suite tiene **352** tests. Conteos al 2026-12-28 (detalle en `docs/TEST_SUITE
 | `@core`, incluye `@smoke` (`npm run test:core`) | 153 | 2 |
 | `@api-critical` (`npm run test:api-critical`) | 96 | 9 |
 | **Push a `main`** (96 de API + 145 de E2E) | **241** | 11 |
-| Nightly, todo (`npm run test:nightly`) | 352 | 20 |
+| Nightly, todo (`npm run test:nightly`) | 364 | 24 |
 
 `npm run test:core` por sí solo **no** equivale a un push: en CI, la parte de API usa `@api-critical`. Para reproducir en local la misma selección:
 ```bash
@@ -87,6 +87,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 ```
 
 * `studio.spec.ts` (9 tests) está en `@core`, pero se omite sin `DATASCEND_ALLOW_SCHEMA_CHANGES=true`. En CI solo se activa en `nightly`.
+* `studio-extended.spec.ts` (12 tests, 4 de ellos `it.fails`) solo lleva `@studio-schema`: no está en `@core` ni en el push. Corre en `nightly` y necesita la misma variable.
 * `reports-critical.spec.ts` (25 tests) no corre en el push: solo lleva `@reports-critical`. En CI corre en `nightly` y en el modo manual `reports-critical`.
 
 ### 🔍 Ejecutar un Módulo E2E Específico
