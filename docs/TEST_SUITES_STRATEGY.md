@@ -5,8 +5,8 @@
 | **Fuente de casos** | `Exploratory/Inputs/Regression_Test_-_DatAscend_V_1_6_0_15-12-26-21-12-52.csv` (Test Run manual de QA Touch, 402 casos) |
 | **Suite** | `tests/` (Vitest + Vibium para E2E, `tests/APIs/` para API) |
 | **Hallazgos considerados** | SR-BUG-02/03/04/11 (exploratorio de self-relations en QA2), TR1264 (Failed en el run manual), TC1600 (estabilizado en `0e4a3ec`) |
-| **Fecha** | 2026-12-21 |
-| **Estado** | Paso 1 aplicado: estrategia documentada, tags en los tests existentes y scripts en `package.json`. Los tests nuevos marcados **Falta** todavía no existen. |
+| **Fecha** | 2026-12-21. Última actualización: 2026-12-29 (tras la Fase 9 y los bloques P0, P2 y P4 de la Fase 10) |
+| **Estado** | Tags y scripts aplicados; Fases 5 a 9 cerradas; Fase 10 en curso. En las tablas, **Falta** indica un test que todavía no existe. Cobertura del Test Run por caso: `Exploratory/Reports/Cobertura_Regression_v1_6_0.md` |
 
 ---
 
@@ -15,8 +15,8 @@
 | Dato | Valor |
 |---|---|
 | CSV de regresión | 402 casos manuales: 353 `critical`, 42 `high`, 7 `medium`. La prioridad de QA Touch no sirve para seleccionar, así que esta estrategia usa su propio criterio (§2). |
-| Suite actual | 103 tests de API (3 specs) y 142 de E2E (13 specs). La regresión completa tarda unos 13–17 min. |
-| Huecos críticos | No hay tests de API de Reports (`/queries/{id}/execute`), ni de revisiones (`/revisions`), ni de Workflows. |
+| Suite actual | 381 tests (138 de API y 243 de E2E) en 22 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
+| Huecos críticos | Relaciones entre registros (1:1, 1:M y M:M), archivos, filtros guardados y la mayor parte de los nodos de Workflows. Reports, revisiones y Workflows ya tienen tests de API. |
 | Limitaciones | `reports.spec.ts` solo tiene fixture para `qaregression` y se omite en QA2 y QA3. `studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true` en qaregression. Todo el E2E corre en serie porque usa una sola cuenta compartida. |
 
 ### Renombre de los bugs exploratorios: `SR-BUG-*`
@@ -143,7 +143,7 @@ Tiempos: un caso de API tarda ~1–4 s. Un caso E2E tarda entre 10 y 90 s, sin c
 | TR1499 | Roles | @smoke | Listado de roles | Existe: `tests/roles` | 10 s |
 | TR1186/TC1187 | Notifications | @smoke | La campana abre el drawer | Existe: `tests/notifications` | 10 s |
 | R-SMK-01 | Reports | @smoke @reports-critical | Abrir el reporte del fixture: las secciones cargan, la tabla tiene filas y no hay toast de error | **Falta** | 20 s |
-| TR0954 | Reports/Roles | @smoke @core | El Home Report asignado al rol aparece en el dashboard | **Falta** | 15 s |
+| TR0954 | Reports/Roles | @smoke @core | El Home Report asignado al rol aparece en el dashboard | Existe sin @smoke, con `@reports` (nightly): `reports-extended.spec` (RPX-08) | 15 s |
 | STU-SMK-01 | Studio | @smoke | Abrir Studio (solo lectura): lista de entidades y panel de una entidad | **Falta** | 15 s |
 
 Cambios aplicados en el paso 1:
@@ -165,8 +165,10 @@ Cambios aplicados en el paso 1:
 | API-BUG-* (`it.fails`) | Varios | @api-critical (no bloquea) | Bugs de backend conocidos (BUG-04a, 07, 08, 09…) | Existe | 10 s |
 | API-REP-02..05, 07–09, 13 | Reports | @reports-critical (candidatos a @api-critical) | Ver tabla 4.4 | Existe sin @api-critical | 10 s |
 | API-REV-01 | Revisions | — | SR-BUG-03: revisión en el hijo al quitarlo desde el lado inverso | **Excluido**: comportamiento general (§0) | — |
-| API-REV-02 | Revisions | @api-critical | TR1401/1402: con el tracking activado hay revisión; desactivado, no | **Falta** | 4 s |
+| API-REV-02 | Revisions | @api-critical | TR1401/1402: con el tracking activado hay revisión; desactivado, no | Existe (parcial): `data-integrity.api.spec` cubre TR1401; **falta** TR1402 (tracking desactivado) | 4 s |
 | API-REL-01 | Relations | @api-critical @relations | Borrar un registro referenciado en una self-relation deja la FK en null sin error | **Falta** | 4 s |
+| API-INT-01 (BUG-15) | Entities | @studio-schema | `PUT /entities/{id}` con otro id en `properties.id` no sobrescribe esa entidad; se comprueba en `/revisions` | Existe: `data-integrity.api.spec` (1 control y 2 `it.fails`) | 15 s |
+| API-INT-02 (BUG-16) | Roles | @studio-schema | `active: false` en el rol A no cambia el rol B, y un rol inexistente no guarda nada | Existe: `data-integrity.api.spec` (1 control y 2 `it.fails`) | 4 s |
 
 La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo en nightly. El bloque `OWASP API4 · limit=…` lleva solo `@security`.
 
@@ -184,16 +186,16 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1003 | Roles | @core | Crear un rol | Existe: `role-assignments` | 15 s |
 | TR1014 | Roles | @core | Editar nombre y descripción, y que persistan | Existe | 20 s |
 | TR1004 | Roles | @core | Borrar un rol sin asignaciones y recibir 404 | Existe | 15 s |
-| TR1005 | Roles | @core | Bloquea el borrado de un rol con usuarios asignados | **Falta** | 20 s |
+| TR1005 | Roles | @api-critical | Bloquea el borrado de un rol con usuarios asignados | Existe: `data-integrity.api.spec` | 2 s (API) |
 | TR1503 | Roles | @core @security | Assign/Revoke All y Save en una sola petición | Existe: `roles.spec` | 40 s |
 | TR1502 | Roles | @core @security | Grant System, Remove All y Full Data Access | Existe | 40 s |
 | TC1600 | Roles | @core | Guardia de cambios sin guardar: Stay y Leave | Existe (fue flaky; retry de 1 recomendado) | 60 s |
 | TR0604 | Roles | @core | Asignar un usuario al rol y que persista | Existe | 25 s |
-| TR1355 | Roles | @core @security | El rol Anonymous solo lee si tiene permiso de lectura | **Falta** | 10 s (API) |
+| TR1355 | Roles | @studio-schema | El rol Anonymous solo lee si tiene permiso de lectura | Existe: `data-integrity.api.spec` (con gate). El rol necesita, además del permiso, el dominio asignado | 3 s (API) |
 | TR0554 | Domains | @core | Crear un dominio | Existe: `domains.spec` | 20 s |
 | TR0553 | Domains | @core | Editar un dominio y que persista | Existe | 20 s |
 | TR0872 | Domains | @core @security | Cada dominio muestra solo sus registros | Existe: `entities.spec` | 30 s |
-| TR1002 | Domains | @core @security | Un dominio inactivo deja de exponer sus datos | **Falta** | 30 s |
+| TR1002 | Domains | @api-critical | Un dominio inactivo deja de exponer sus datos | Existe, junto con TR1026: `data-integrity.api.spec` | 2 s (API) |
 | TR1150 | Domains | @core | Cambiar de dominio sin recargar la página | **Falta** | 20 s |
 | TR0909 | Categories | @core | Crear una categoría con menús | Existe: `categories.spec` | 40 s |
 | TR1102 | Categories | @core @security | La categoría aparece en el menú lateral del rol | Existe | 60 s |
@@ -219,21 +221,21 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1414 | Entities | @core @security | Solo el creador puede editar o borrar un filtro guardado | **Falta** | 30 s |
 | TR1587/1590 | Entities | @core | Subir y descargar archivos e imágenes | **Falta** | 30 s |
 | TR1594 | Entities | @core @security | Un link de imagen expirado no se abre | **Falta** | 15 s (API) |
-| TR1440 | Studio | @core @studio-schema | Crear una entidad interna | Existe: `studio.spec` (con gate) | 40 s |
-| TR1441/1197 | Studio | @core @studio-schema | Atributos de todos los tipos | Existe (con gate) | 30 s |
-| TR1447 | Studio | @core @studio-schema @relations | Relación M:1 que persiste en ambas entidades | Existe (con gate) | 40 s |
+| TR1440 | Studio | @studio-schema | Crear una entidad interna | Existe: `studio.spec` (con gate) | 40 s |
+| TR1441/1197 | Studio | @studio-schema | Atributos de todos los tipos | Existe (con gate) | 30 s |
+| TR1447 | Studio | @studio-schema @relations | Relación M:1 que persiste en ambas entidades | Existe (con gate) | 40 s |
 | TR1448 | Studio | @core @studio-schema | Relación M:M | **Falta** | 40 s |
 | SR-STU-01 | Studio | @core @relations | Self-relation (father/mother en la misma entidad) | **Falta** | 40 s |
-| TR1199 | Studio | @core @relations | Cambiar el tipo de relación limpia las relaciones viejas sin corromper registros | **Falta** | 45 s |
-| TR0988 | Studio | @core | Bloquea el borrado de una entidad que tiene registros | **Falta** | 20 s |
-| TR1444 | Studio | @core @studio-schema | Borrar la entidad limpia su menú, sus relaciones y sus traducciones | Existe (con gate) | 40 s |
-| TR1436 | Studio | @core @studio-schema @security | Pestaña de permisos de la entidad | Existe (con gate) | 30 s |
-| TR1400 | Studio | @core @studio-schema | Dependencia entre tracking y snapshot completo | Existe (con gate) | 20 s |
-| TR1182 | Workflows | @core | Actualizar un registro dispara una notificación | **Falta** | 30 s |
-| TR1348 | Workflows | @core @security | El workflow se ejecuta con el usuario configurado en "Run As User" | **Falta** | 30 s |
+| TR1199 | Studio | @studio-schema | Cambiar el tipo de relación limpia las relaciones viejas sin corromper registros | Existe: `studio-extended.spec` (STX-07, con gate; un `it.fails`) | 45 s |
+| TR0988 | Studio | @studio-schema | Bloquea el borrado de una entidad que tiene registros | Existe: `studio-extended.spec` (STX-08, con gate; un `it.fails`) | 20 s |
+| TR1444 | Studio | @studio-schema | Borrar la entidad limpia su menú, sus relaciones y sus traducciones | Existe (con gate) | 40 s |
+| TR1436 | Studio | @studio-schema @security | Pestaña de permisos de la entidad | Existe (con gate) | 30 s |
+| TR1400 | Studio | @studio-schema | Dependencia entre tracking y snapshot completo | Existe (con gate) | 20 s |
+| TR1182 | Workflows | @core | Actualizar un registro dispara una notificación | Existe: `workflows-extended.spec` | 15 s (API) |
+| TR1348 | Workflows | @core @security | El workflow se ejecuta con el usuario configurado en "Run As User" | Existe: `workflows-extended.spec` | 15 s (API) |
 | TR1281 | Workflows | @core | Bloquea borrar una entidad que tiene un workflow vinculado | **Falta** | 20 s |
 | TR1542 | Workflows | @core | El nodo Smart Field se ejecuta y el efecto llega al registro | **Falta** | 40 s |
-| TR1518 | Workflows | @core @security | Role Manager con ID inválido y protección contra autobloqueo | **Falta** | 20 s (API) |
+| TR1518 | Workflows | @core @security | Role Manager con ID inválido y protección contra autobloqueo | Existe (parcial): `workflows-extended.spec`. IDs inválidos, con un `it.fails` (BUG-17). No se prueba quitar al último administrador, por seguridad | 10 s (API) |
 | TR1189 | Notifications | @core | Marcar como leída | Existe: `notifications.spec` | 15 s |
 | TR1190 | Notifications | @core | Borrar una notificación | Existe | 15 s |
 | TR1353 | Notifications | @core | El mensaje referencia el registro y el usuario que actuó (requiere User B) | Existe | 40 s |
@@ -331,7 +333,37 @@ Archivo: `tests/workflows/workflows-extended.spec.ts`. WF-API-01, 02 y 03 llevan
 | WF-UI-01 | UI | El editor exige disparador, End Node y nombre; renombrar, activar y filtrar el listado | Existe | 22 s |
 | TR1354 | UI | "Duplicate" exige un nombre y crea una copia inactiva con la misma definición | Existe | 11 s |
 
-Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR1518, §4.3) siguen pendientes.
+De los casos de Workflows previstos en `@core` (§4.3), TR1182, TR1348 y TR1518 se añadieron en la Fase 10. Siguen pendientes TR1281 y TR1542.
+
+### Fase 8: Studio ampliado (2026-12-28)
+
+Archivo: `tests/studio/studio-extended.spec.ts`. STX-01 a STX-08 (12 tests, 4 `it.fails`), solo con `@studio-schema`.
+
+### Fase 9: Reports ampliado (2026-12-28)
+
+Archivo: `tests/reports/reports-extended.spec.ts`. RPX-01 a RPX-08 (9 tests, un `it.fails`), solo con `@reports`. Ver §4.4.
+
+### Fase 10: integridad por API y limpieza (2026-12-29, en curso)
+
+Bloques P0, P2 y P4. BUG-15, BUG-16 y TR1355 corren en nightly; el resto, en cada push a `main`. Todo se ha verificado solo en qaregression.
+
+| ID | Archivo | Qué valida | Estado |
+|---|---|---|---|
+| BUG-15 | `APIs/data-integrity.api.spec.ts` | Un `PUT` no sobrescribe otra entidad | 1 control y 2 `it.fails` |
+| BUG-16 | `APIs/data-integrity.api.spec.ts` | `active: false` en un rol no afecta a los demás | 1 control y 2 `it.fails` |
+| TR1002, TR1026 | `APIs/data-integrity.api.spec.ts` | Dominio inactivo: ni muestra datos ni admite altas | Existe |
+| TR1005 | `APIs/data-integrity.api.spec.ts` | Un rol con usuarios no se puede borrar | Existe |
+| TR1355 | `APIs/data-integrity.api.spec.ts` | Anonymous solo lee con permiso | Existe |
+| TR1401 | `APIs/data-integrity.api.spec.ts` | Revisiones al crear, editar y borrar | Existe |
+| TR1182 | `workflows/workflows-extended.spec.ts` | Editar un registro notifica al usuario | Existe |
+| TR1348 | `workflows/workflows-extended.spec.ts` | "Run As User" | Existe |
+| TR1518 | `workflows/workflows-extended.spec.ts` | Role Manager con ids inexistentes | Existe (parcial) y 1 `it.fails` (BUG-17) |
+
+**Cambios de esquema:** BUG-15, BUG-16 y TR1355 necesitan entidades temporales, así que van con `@studio-schema` y solo corren en nightly. Sobre una entidad real, BUG-16 desactivaría el permiso a todos los roles y TR1355 abriría su lectura a Anonymous. En el push quedan TR1005, TR1401 y TR1002/TR1026, que usan registros temporales de `testEntities().record` en un dominio reservado.
+
+**Limpieza (P4):** se quitaron los `skip` obsoletos TC1450, TC1451 y TC1454, el 404 de login duplicado en `login.spec`, y el 401 tras logout de `dashboard.spec`, que queda en un único test de `critical-endpoints`. `studio.spec` ya no lleva `@core`, porque en el push siempre se omitía.
+
+Pendiente de la fase: P1 (relaciones entre registros) y P3 (TR1159, TR1264, TR1414, TR1415, TR1587 y TR1590).
 
 ---
 
@@ -349,12 +381,13 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | `APIs/tenant-isolation-contracts.api.spec.ts` | `Contratos · validación estricta con Zod` | `@api-critical` |
 | | `OWASP API1 · aislamiento entre dominios` | `@api-critical @security` |
 | `APIs/reports-critical.spec.ts` | `Reports · motor por API` (2026-12-22) | `@reports-critical` |
+| `APIs/data-integrity.api.spec.ts` | Dos bloques (Fase 10, 2026-12-29) | `@api-critical` en TR1005, TR1401 y TR1002/TR1026; `@studio-schema` (nightly, con gate) en BUG-15, BUG-16 y TR1355 |
 | `login.spec.ts` | `Login` | `@core` |
 | `dashboard/dashboard.spec.ts` | `TC1424 – Happy Path` | `@core` (la sesión en español queda en nightly) |
 | `domains/domains.spec.ts` | `Settings › Domains` | `@core` |
 | `entities/entities.spec.ts` | Bloque completo | `@core`; además `@smoke` en TR0857 y `@security` en TR0872 |
 | `entities/entities-extended.spec.ts` | Bloque completo (Fase 6, 2026-12-22) | nightly |
-| `workflows/workflows-extended.spec.ts` | WF-API-01, WF-API-02 y WF-API-03 (en cada `it`, 2026-12-28) | `@core` |
+| `workflows/workflows-extended.spec.ts` | WF-API-01, 02 y 03 (2026-12-28) y TR1182, TR1348 y TR1518 (2026-12-29), en cada `it` | `@core`; además `@security` en TR1348 y TR1518 |
 | | El resto de los 2 bloques (Fase 7, 2026-12-22) | nightly |
 | `categories/categories.spec.ts` | Los 2 bloques | `@core`; además `@security` en TR1102 |
 | `notifications/notifications.spec.ts` | TC1186, TC1187/1188, TC1189, TC1190 | `@core` |
@@ -367,7 +400,7 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 | | TC1502 y TC1503 | `@core @security` |
 | | TC1499 mockup, TC1500 y TC1501 | nightly |
 | `settings/settings.spec.ts` | TC1581 y TC1584 | `@core`; se quitó `@smoke` del test de formato de TC1584 |
-| `studio/studio.spec.ts` | Bloque completo (con gate) | `@core @studio-schema`; además `@relations` en la relación M:1 y `@security` en los permisos parciales |
+| `studio/studio.spec.ts` | Bloque completo (con gate) | `@studio-schema` (nightly; `@core` se quitó el 2026-12-29); además `@relations` en la relación M:1 y `@security` en los permisos parciales |
 | `studio/studio-extended.spec.ts` | Bloque completo (con gate, Fase 8, 2026-12-28) | `@studio-schema` (nightly) |
 | `users/users.spec.ts` | TC1527, TC1528 y Ciclo de vida | `@core` |
 | | TR0977 | `@core @security` |
@@ -407,17 +440,17 @@ Los casos de Workflows previstos en `@core` (TR1182, TR1348, TR1281, TR1542 y TR
 
 | | API | E2E | Total | `it.fails` |
 |---|---|---|---|---|
-| Local: `npm run test:core` | 8 (`@smoke`) | 145 | **153** | 2 |
-| CI: push a `main` | 96 (`@api-critical`) | 145 | **241** | 11 |
+| Local: `npm run test:core` | 8 (`@smoke`) | 138 | **146** | 3 |
+| CI: push a `main` | 98 (`@api-critical`) | 138 | **236** | 12 |
 
-Los 8 tests de API de `test:core` también llevan `@api-critical`, así que el push incluye todo lo de `test:core` más 88 tests de API. Para reproducir en local la misma selección que un push:
+Los 8 tests de API de `test:core` también llevan `@api-critical`, así que el push incluye todo lo de `test:core` más 90 tests de API. Para reproducir en local la misma selección que un push:
 
 ```bash
 npm run test:api-critical
 npm run test:core -- --exclude "tests/APIs/**"
 ```
 
-- Son tests seleccionados, no ejecutados. `studio.spec.ts` (9) se omite sin `DATASCEND_ALLOW_SCHEMA_CHANGES=true`, que el push fija en `false`. TC1353 (notifications) se omite sin las credenciales de User B.
+- Son tests seleccionados, no ejecutados. TC1353 (notifications) se omite sin las credenciales de User B.
 - `reports-critical.spec.ts` (25) no corre en el push: solo lleva `@reports-critical`. En CI corre en `nightly` y en el modo manual `reports-critical`.
 
 ### Fixture de Reports (`Exploratory/reports-fixture/`)
@@ -432,25 +465,25 @@ npm run test:core -- --exclude "tests/APIs/**"
 - Para recrearlo: `DATASCEND_ALLOW_SCHEMA_CHANGES=true node Exploratory/reports-fixture/setup.mjs`. Sin esa variable, el script se detiene antes de cambiar el esquema.
 - `reports-critical.spec.ts` no usa el usuario OwnOnly, sino usuarios temporales con el rol del fixture. Así corre en CI sin secretos nuevos.
 
-### Conteo por tag (tests de Vitest existentes, 2026-12-28)
+### Conteo por tag (tests de Vitest existentes, 2026-12-29)
 
-**Total: 373 tests** en 21 archivos (129 de API y 244 de E2E), con 25 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 381 tests** en 22 archivos (138 de API y 243 de E2E), con 30 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
 | `@smoke` | 18 | 8 | 10 | 0 |
-| `@core` (incluye smoke) | 153 | 8 | 145 | 2 |
-| `@api-critical` | 96 | 96 | 0 | 9 |
+| `@core` (incluye smoke) | 146 | 8 | 138 | 3 |
+| `@api-critical` | 98 | 98 | 0 | 9 |
 | `@reports-critical` | 33 | 25 | 8 | 3 |
 | `@reports` (solo nightly) | 9 | 0 | 9 | 1 |
 | `@relations` | 1 | 0 | 1 | 0 |
-| `@security` | 72 | 44 | 28 | 7 |
-| `@studio-schema` | 21 | 0 | 21 | 4 |
-| Sin tag (solo nightly) | 82 | 4 | 78 | 4 |
+| `@security` | 74 | 43 | 31 | 8 |
+| `@studio-schema` | 28 | 7 | 21 | 8 |
+| Sin tag (solo nightly) | 79 | 4 | 75 | 4 |
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** sus 145 tests de E2E son ~59 % del E2E actual (244). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 138 tests de E2E son ~57 % del E2E actual (243). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 

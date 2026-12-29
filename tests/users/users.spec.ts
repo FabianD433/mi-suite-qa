@@ -17,9 +17,9 @@
  * TC1525 cambia el idioma de la sesión a español; se restaura BASELINE al terminar.
  *
  * Diferencias entre el CSV y qa2 (verificadas en la app):
- *  - TC1450 / TC1451: el perfil ya no tiene "Phone Number List" ni "Address List" → obsoletos (skip).
+ *  - TC1450 / TC1451: el perfil ya no tiene "Phone Number List" ni "Address List" → obsoletos, sin test.
  *  - TC1454: la creación ya no es un wizard (Basic Information/Addresses/Account) sino una vista única
- *    (TC1523, que lo reemplaza) → obsoleto (skip). El paso 3 de TC1453 (pestaña "Address") tampoco aplica.
+ *    (TC1523, que lo reemplaza) → obsoleto, sin test. El paso 3 de TC1453 (pestaña "Address") tampoco aplica.
  *  - TC1527: los filtros fijos "Filter by salutation/first_name/last_name" se sustituyeron por el drawer de
  *    filtros genérico (First Name, Last Name, Email, Active) y Edit/Delete están en el menú ⋮ de cada fila.
  *  - TC1528: el filtro no se aplica al escribir; requiere "Apply Filters".
@@ -1221,17 +1221,5 @@ describe('Settings › Users', () => {
         expect(await recordViewOwner(recordId)).not.toContain(user.lastName);
       });
     });
-  });
-
-  // ────────────────────────────────────────────────────────────────────────────────
-  // Casos obsoletos (la funcionalidad ya no existe en qa2)
-  // ────────────────────────────────────────────────────────────────────────────────
-
-  describe('Casos obsoletos', () => {
-    // El perfil (/profile) solo tiene Avatar, Notifications, General Information y Preferences.
-    it.skip('[obsoleto] TC1450 – Gestión de teléfonos en el perfil (Add / Edit / Delete)', () => {});
-    it.skip('[obsoleto] TC1451 – Gestión de direcciones en el perfil (Add / Edit / Delete)', () => {});
-    // Reemplazado por TC1523 (vista única de creación) y TC1524 (pestañas Roles / Domains).
-    it.skip('[obsoleto] TC1454 – Wizard de creación (Basic Information → Addresses → Account)', () => {});
   });
 });

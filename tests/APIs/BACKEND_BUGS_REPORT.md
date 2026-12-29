@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay seis hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
+Además hay nueve hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos) y BUG-17 (el nodo Role Manager expone SQL). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -474,6 +474,37 @@ curl -s -X POST "$BASE/api/v1/workflow" -H "Authorization: Bearer $TOKEN" -H 'Co
 **Recomendación:** validar `type` contra el enum y `id` como UUID (o descartarlo) junto con las demás validaciones, y responder `400` con el campo afectado.
 
 **En la suite:** BUG-14a está cubierto por `WF-API-05` (`it.fails`, solo en nightly). BUG-14b no tiene test.
+
+### BUG-15 — `PUT /entities/{id}` con otro id en `properties.id` sobrescribe esa otra entidad (Crítica)
+
+Detectado en QA Regression el 2026-12-29. Reporte completo: `Bug_Report_1_Entity_Overwrite_2026-12-29_EN.pdf`.
+
+- **Síntoma:** `PUT /entities/{A}` con `{"properties":{"id":"{B}"}}` responde `200` y guarda en B la definición de A, incluido su `objectName`. Esperado: `400`, sin cambios.
+- **Cómo se ve:** `GET /entities/` sigue mostrando la definición anterior de B hasta que se refresca la caché; el cambio aparece enseguida en `GET /revisions`. Después, A y B usan la misma tabla y los registros de B dejan de ser accesibles.
+- **Reproducción:** solo con entidades temporales.
+- **En la suite:** `tests/APIs/data-integrity.api.spec.ts` (BUG-15a y BUG-15b, `it.fails`, en nightly).
+
+### BUG-16 — `POST /data-studio/{roleId}/permission` con `active: false` desactiva el permiso en todos los roles (Alta)
+
+Detectado en QA Regression el 2026-12-29. Reporte completo: `Bug_Report_2_Shared_Permission_Flag_2026-12-29_EN.pdf`.
+
+- **BUG-16a:** `active` se guarda en una fila que comparten todos los roles, así que enviarlo en `false` para el rol A también desactiva el permiso en el rol B.
+- **BUG-16b:** con un rol inexistente responde `500`, pero guarda el cambio igual. Esperado: `404`, sin cambios.
+- **Para revocar sin afectar a otros roles:** enviar `active: true` y `allowed: false`, como hace la UI.
+- **En la suite:** `tests/APIs/data-integrity.api.spec.ts` (`it.fails`, en nightly).
+
+### BUG-17 — El nodo Role Manager expone SQL en el historial si el usuario no existe (Media)
+
+Detectado en QA Regression el 2026-12-29 al automatizar TR1518.
+
+- **Síntoma:** al asignar un rol a un usuario inexistente, la ejecución queda en `FAILED` y no cambia ningún rol, pero el error que muestra el historial es el `INSERT` de PostgreSQL:
+
+```
+Failed to update roles: insert into "dasec"."user_role" ("active", "edate", "role_id", "sdate", "user_id") values ($1, $2, $3, $4, $5) returning * - insert or update on table "user_role" violates foreign key constraint "f_user_role_user_id"
+```
+
+- **Esperado (TR1518):** `User or Role not found`. Con un rol inexistente el mensaje es `Not Found Error for entity: {"id":"…"}`, sin SQL.
+- **En la suite:** TR1518 en `tests/workflows/workflows-extended.spec.ts` (`it.fails`, en cada push).
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 

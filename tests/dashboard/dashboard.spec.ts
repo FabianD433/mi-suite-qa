@@ -58,14 +58,10 @@ describe('Dashboard › Logout', () => {
   describe('TC1424 – Happy Path: flujo de cierre de sesión @core', () => {
     let page: Page;
     let shell: AppShell;
-    let tokenBeforeLogout: string;
 
     beforeAll(async () => {
       page = await onWelcomeDashboard();
       shell = new AppShell(page);
-      // Se conserva solo en memoria para comprobar que el backend lo invalida.
-      tokenBeforeLogout = await page.evaluate<string>(`localStorage.getItem('token')`);
-      expect(tokenBeforeLogout).toBeTruthy();
     });
 
     it('@smoke el menú de usuario (arriba a la derecha) muestra Profile, Settings, Change Password y Logout', async () => {
@@ -105,13 +101,6 @@ describe('Dashboard › Logout', () => {
       const keys = await evalJson<string[]>(page, 'Object.keys(localStorage)');
       expect(keys).not.toContain('token');
       expect(keys).not.toContain('refreshToken');
-    });
-
-    it('el backend invalida el token anterior (401)', async () => {
-      const status = await page.evaluate<number>(
-        `fetch('/api/v1/users/profile', { headers: { Authorization: 'Bearer ' + ${JSON.stringify(tokenBeforeLogout)} } }).then(r => r.status)`,
-      );
-      expect(status).toBe(401);
     });
 
     it.each(PROTECTED_PATHS)('acceder directamente a %s redirige al login', async (path) => {

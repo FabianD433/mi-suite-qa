@@ -1,14 +1,14 @@
 /**
  * DatAscend (QA Regression) – Settings › Workflows: cobertura ampliada (Fase 7).
  *
- * WF-API-01, WF-API-02 y WF-API-03 llevan `@core`: son rápidos, no abren navegador y corren en cada push a `main`. El tag
+ * WF-API-01 a 03 y TR1182, TR1348 y TR1518 (Fase 10) llevan `@core`: son rápidos, no abren navegador y corren en cada push a `main`. El tag
  * va en cada `it` y no en el `describe`, para no arrastrar al resto. Los demás no llevan tag a propósito: según
  * docs/TEST_SUITES_STRATEGY.md (§1), solo corren en nightly / full. La paginación, el filtro por `type` y el
  * `GET /workflow/{id}` con ids inválidos ya están en tests/APIs.
  *
  * SEGURIDAD DE DATOS: un workflow activo reacciona a los registros de todo el ambiente. Por eso cada workflow de este
  * spec lleva en su disparador un `filter` por el título del registro temporal que lo debe activar, y nunca se activa uno
- * sin ese filtro. Los datos son `qa_e2e_wf_<ts>_*` (workflows, registros de `testEntities().record` y un usuario). Al
+ * sin ese filtro. Los datos son `qa_e2e_wf_<ts>_*` (workflows, registros de `testEntities().record`, roles y usuarios). Al
  * terminar se borran y se comprueba que no queden. No se cambia el esquema ni se usan self-relations.
  *
  * Comportamiento verificado en QA Regression (2026-12-22):
@@ -19,7 +19,7 @@
  *  - Borrar un workflow borra su historial.
  */
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, credentials, startBrowser, waitUntil, type Browser, type Page } from '../support/datascend';
 import { testEntities } from '../support/env';
 import { TRACK_SCRIPT, resetTracking, trackedRequests, waitForRequest, waitForToast } from '../support/network';
@@ -57,11 +57,21 @@ interface Workflow {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
 }
-type WorkflowBody = Omit<Workflow, 'id'> & { id?: string; type?: string; createdAt: string; updatedAt: string };
+type WorkflowBody = Omit<Workflow, 'id'> & { id?: string; type?: string; runAsUser?: string | null; createdAt: string; updatedAt: string };
 interface Execution {
   id: string;
   status: string;
   triggerSource: string;
+}
+/** Detalle de `GET /workflow/history/{id}`. */
+interface ExecutionDetail extends Execution {
+  executionLog: { nodeType: string; error?: string }[];
+  triggeredBy: { id: string } | null;
+  executedAs: { id: string } | null;
+}
+interface TempUser {
+  id: string;
+  token: string;
 }
 interface Res<T> {
   status: number;
@@ -77,13 +87,15 @@ const edge = (from: string, to: string): WorkflowEdge => {
   const [[source, sourceHandle], [target, targetHandle]] = [from.split('.'), to.split('.')];
   return { id: randomUUID(), source, sourceHandle, target, targetHandle };
 };
-/** Disparador "Record Created" limitado al registro temporal cuyo título es exactamente `title`. */
-const onCreated = (title: string, hook: 'before' | 'after') =>
-  node('1', 'RecordCreated', {
+/** Disparador de registro limitado al registro temporal cuyo título es exactamente `title`. */
+const onRecord = (type: 'RecordCreated' | 'RecordUpdated', title: string, hook: 'before' | 'after') =>
+  node('1', type, {
     entity: ENTITY.id,
     hook,
     filter: [{ connector: 'AND', condition: { field: ENTITY.textField, operator: 'eq', value: title }, open_parens: 0, close_parens: 0 }],
   });
+const onCreated = (title: string, hook: 'before' | 'after') => onRecord('RecordCreated', title, hook);
+const textValue = (id: string, value: string) => node(id, 'ConstantValue', { type: 'string', value });
 const END = node('9', 'EndNode');
 
 function workflow(name: string, nodes: WorkflowNode[], edges: WorkflowEdge[], active = false): WorkflowBody {
@@ -98,6 +110,9 @@ const noop = (name: string, title: string, active = false) => workflow(name, [on
 /** API con token propio. Registra lo que crea y `cleanup()` lo borra y comprueba que no quede nada de la ejecución. */
 class WorkflowsApi {
   private readonly records = new Set<string>();
+  /** Usuarios temporales; `dropUsers()` los borra. */
+  readonly users = new Set<string>();
+  private readonly roles = new Set<string>();
 
   private constructor(
     readonly token: string,
@@ -170,11 +185,66 @@ class WorkflowsApi {
     }
   }
 
-  async createRecord(title: string): Promise<Res<{ data: { id: string }[]; message: string }>> {
+  /** Espera la primera ejecución terminada y devuelve su detalle. */
+  async firstExecution(id: string): Promise<ExecutionDetail> {
+    const [run] = await this.historyEventually(id, 1);
+    expect(run, 'el workflow se ejecutó').toBeDefined();
+    const r = await this.call<{ data: ExecutionDetail }>('GET', `/api/v1/workflow/history/${run.id}`);
+    expect(r.status, 'detalle de la ejecución').toBe(200);
+    return r.json.data;
+  }
+
+  /** Rol temporal con permisos `[objeto, acciones]`. */
+  async createRole(label: string, permissions: [object: string, actions: string[]][] = []): Promise<string> {
+    const r = await this.call<{ data: { id: string }[] }>('POST', '/api/v1/roles/', { item: `${this.run}_role_${label}`, description: 'Temporal de la suite QA', dashboardCustomQuery: '' });
+    expect(r.status, `crear rol: ${r.text.slice(0, 200)}`).toBe(201);
+    const { id } = r.json.data[0];
+    this.roles.add(id);
+    if (permissions.length) {
+      const idsOf = async (path: string) => new Map((await this.call<{ data: { id: string; item: string }[] }>('GET', path)).json.data.map((x) => [x.item, x.id]));
+      const [actions, objects] = [await idsOf('/api/v1/roles/actions'), await idsOf('/api/v1/roles/objects')];
+      const rows = permissions.flatMap(([object, names]) => names.map((name) => ({ actionId: actions.get(name), objectId: objects.get(object), active: true, allowed: true })));
+      expect(rows.every((p) => p.actionId && p.objectId), 'acciones y objetos de los permisos').toBe(true);
+      expect((await this.call('POST', `/api/v1/data-studio/${id}/permission`, { permissions: rows })).status, 'permisos del rol').toBe(200);
+    }
+    return id;
+  }
+
+  /** Usuario temporal con el dominio de la suite y los roles indicados, ya con sesión. */
+  async createUser(label: string, roleIds: string[] = []): Promise<TempUser> {
+    const email = `${this.run}_${label}@yopmail.com`;
+    const password = `Qa!Wf${Date.now() % 100000}x`;
+    const r = await this.call<{ data: { id: string } | { id: string }[] }>('POST', '/api/v1/users/', { firstName: 'QA', lastName: `Workflows ${label}`, email, password, active: true });
+    expect(r.status, `crear usuario: ${r.text.slice(0, 200)}`).toBe(201);
+    const { id } = [r.json.data].flat()[0];
+    this.users.add(id);
+    expect((await this.call('POST', `/api/v1/domains/${this.domain}/users/${id}`, {})).status, 'asignar dominio').toBe(200);
+    for (const roleId of roleIds) expect((await this.call('PUT', `/api/v1/roles/${roleId}/users/${id}`, {})).status, 'asignar rol').toBe(200);
+    return { id, token: await loginWithRetry(email, password) };
+  }
+
+  /** El tenant tiene pocos cupos de usuario (`max_users_reached`): se liberan al terminar cada test. */
+  async dropUsers(): Promise<void> {
+    for (const id of this.users) {
+      expect((await deleteOrInactivateUser(id, { token: this.token })).outcome, 'usuario temporal').not.toBe('failed');
+      this.users.delete(id);
+    }
+  }
+
+  async rolesOf(userId: string): Promise<string[]> {
+    const r = await this.call<{ data: { id: string }[] }>('GET', `/api/v1/users-data/${userId}/roles`);
+    expect(r.status, 'roles del usuario').toBe(200);
+    return r.json.data.map((x) => x.id).sort();
+  }
+
+  patchRecord = (id: string, data: Record<string, unknown>, token?: string) =>
+    this.call('PATCH', `/api/v1/entities/${ENTITY.id}?version=active&filter%5Bid%5D=${id}`, data, token);
+
+  async createRecord(title: string, token?: string): Promise<Res<{ data: { id: string }[]; message: string }>> {
     const r = await this.call<{ data: { id: string }[]; message: string }>('POST', `/api/v1/entities/${ENTITY.id}?version=active`, {
       [ENTITY.textField]: title,
       [ENTITY.statusField]: 'Backlog',
-    });
+    }, token);
     if (r.status === 201) this.records.add(r.json.data[0].id);
     return r;
   }
@@ -196,12 +266,18 @@ class WorkflowsApi {
 
   private deleteRecord = (id: string) => this.call('DELETE', `/api/v1/entities/${ENTITY.id}/${id}?version=active`);
 
-  /** Primero los workflows (para que no reaccionen al borrado) y después los registros. */
+  /** Primero los workflows (para que no reaccionen al borrado), después los registros y los roles. */
   async cleanup(): Promise<void> {
     for (const w of await this.named(this.run)) await this.del(w.id);
     for (const id of new Set([...this.records, ...(await this.recordsTitled(this.run)).map((x) => x.id)])) await this.deleteRecord(id);
+    const roleStatus = [];
+    for (const id of this.roles) {
+      await this.call('DELETE', `/api/v1/roles/${id}`);
+      roleStatus.push((await this.call('GET', `/api/v1/roles/${id}`)).status);
+    }
     expect((await this.named(this.run)).map((w) => w.name), 'workflows temporales sin borrar').toEqual([]);
     expect(await this.recordsTitled(this.run), 'registros temporales sin borrar').toEqual([]);
+    expect(roleStatus.filter((s) => s !== 404), 'roles temporales sin borrar').toEqual([]);
   }
 
   /** Borra lo que dejó una ejecución anterior interrumpida (prefijo y antigüedad). */
@@ -212,6 +288,8 @@ class WorkflowsApi {
     };
     for (const w of await this.named(PREFIX)) if (stale(w.name)) await this.del(w.id);
     for (const r of await this.recordsTitled(PREFIX)) if (stale(r.title)) await this.deleteRecord(r.id);
+    const roles = await this.call<{ data: { id: string; item: string }[] }>('GET', '/api/v1/roles/?limit=500&page=1');
+    for (const r of roles.json.data) if (stale(r.item)) await this.call('DELETE', `/api/v1/roles/${r.id}`);
   }
 }
 
@@ -222,16 +300,17 @@ class WorkflowsApi {
 describe('Workflows ampliado · API', () => {
   const run = `${PREFIX}${Date.now()}_api`;
   let http: WorkflowsApi;
-  let userId = '';
 
   beforeAll(async () => {
     http = await WorkflowsApi.login(run);
   });
 
+  afterEach(() => http?.dropUsers());
+
   afterAll(async () => {
     if (!http) return;
     try {
-      if (userId) expect((await deleteOrInactivateUser(userId, { token: http.token })).outcome, 'usuario temporal').not.toBe('failed');
+      await http.dropUsers();
     } finally {
       await http.cleanup();
     }
@@ -349,7 +428,8 @@ describe('Workflows ampliado · API', () => {
     const password = `Qa!Wf${Date.now() % 100000}x`;
     const user = await http.call<{ data: { id: string } | { id: string }[] }>('POST', '/api/v1/users/', { firstName: 'QA', lastName: 'Workflows sin rol', email, password, active: true });
     expect(user.status, `crear usuario: ${user.text.slice(0, 200)}`).toBe(201);
-    userId = [user.json.data].flat()[0].id;
+    const userId = [user.json.data].flat()[0].id;
+    http.users.add(userId);
     expect((await http.call<{ data: unknown[] }>('GET', `/api/v1/users-data/${userId}/roles`)).json.data, 'el usuario no tiene roles').toEqual([]);
     const token = await loginWithRetry(email, password);
     // Control: el token sirve, así que los 403 de abajo son por permisos.
@@ -366,6 +446,109 @@ describe('Workflows ampliado · API', () => {
     ];
     expect(attempts.map(([label, r]) => [label, r.status])).toEqual(attempts.map(([label]) => [label, 403]));
     expect((await http.named(`${run}_perm`)).map((w) => [w.id, w.name]), 'el workflow sigue intacto y no hay otros').toEqual([[wf.id, body.name]]);
+  });
+
+  it('@core TR1182 – "Record Updated" + "Send Notification" crea una notificación de tipo workflow que enlaza el registro', async () => {
+    const title = `${run}_notify`;
+    const text = `Aviso ${title}`;
+    const user = await http.createUser('notified', [await http.createRole('notified', [['notification', ['Get Own']]])]);
+    const wf = await http.create(
+      workflow(
+        `${run}_wf_notify`,
+        [
+          onRecord('RecordUpdated', title, 'after'),
+          node('2', 'ExtractProperty', { field: 'id', defaultValueType: 'string' }),
+          textValue('3', text),
+          textValue('4', ENTITY.id),
+          textValue('5', user.id),
+          node('6', 'SendNotification'),
+          END,
+        ],
+        [edge('1.record', '2.record'), edge('2.value', '6.recordId'), edge('3.value', '6.body'), edge('4.value', '6.entityId'), edge('5.value', '6.userId'), edge('6.success', '9.end')],
+        true,
+      ),
+    );
+    const mine = async () => {
+      const r = await http.call<{ data: { type: string; body: string; entityId: string; recordId: string }[] }>('GET', '/api/v1/notifications?limit=50&page=1', undefined, user.token);
+      expect(r.status, 'notificaciones del usuario').toBe(200);
+      return r.json.data.filter((n) => n.type === 'workflow');
+    };
+    const recordId = (await http.createRecord(title)).json.data[0].id;
+    expect(await mine(), 'el alta no notifica').toEqual([]);
+
+    expect((await http.patchRecord(recordId, { [ENTITY.statusField]: 'In progress' })).status).toBe(200);
+    expect(await http.firstExecution(wf.id)).toMatchObject({ status: 'SUCCESS', triggerSource: 'RecordUpdated' });
+    expect(await mine()).toEqual([expect.objectContaining({ body: text, entityId: ENTITY.id, recordId })]);
+  });
+
+  it('@core @security TR1348 – con "Run As User" el workflow usa los permisos de ese usuario; sin él, los de quien lo dispara', async () => {
+    const objects = await http.call<{ data: { id: string; objectName: string }[] }>('GET', '/api/v1/entities/?version=active');
+    const objectName = objects.json.data.find((e) => e.id === ENTITY.id)!.objectName;
+    // Puede crear registros, pero no editar el de otra persona.
+    const limited = await http.createUser('limited', [await http.createRole('limited', [[objectName, ['Create', 'Get Own']]])]);
+    const adminId = (await http.call<{ data: { id: string } }>('GET', '/api/v1/users/me')).json.data.id;
+    const target = (await http.createRecord(`${run}_runas_target`)).json.data[0].id;
+    expect((await http.patchRecord(target, { [ENTITY.statusField]: 'Done' }, limited.token)).status, 'control: sin permiso de edición').toBe(403);
+
+    const trigger = async (label: string, status: string, runAsUser: string | null) => {
+      const title = `${run}_runas_${label}`;
+      const body = workflow(
+        `${run}_wf_runas_${label}`,
+        [onCreated(title, 'after'), textValue('2', target), textValue('3', status), node('4', 'ValueToObject', { field: ENTITY.statusField }), node('5', 'UpdateRecord', { entity: ENTITY.id }), END],
+        [edge('1.record', '2._trigger'), edge('2.value', '5.recordId'), edge('3.value', '4.value'), edge('4.record', '5.record'), edge('5.record', '9.end')],
+        true,
+      );
+      const wf = await http.create({ ...body, runAsUser });
+      expect((await http.createRecord(title, limited.token)).status, 'alta con el usuario limitado').toBe(201);
+      const { status: result, triggeredBy, executedAs } = await http.firstExecution(wf.id);
+      return { result, triggeredBy: triggeredBy?.id, executedAs: executedAs?.id, target: (await http.recordData(target))[ENTITY.statusField] };
+    };
+    expect(await trigger('none', 'Done', null)).toEqual({ result: 'FAILED', triggeredBy: limited.id, executedAs: limited.id, target: 'Backlog' });
+    expect(await trigger('admin', 'In progress', adminId)).toEqual({ result: 'SUCCESS', triggeredBy: limited.id, executedAs: adminId, target: 'In progress' });
+  });
+
+  /**
+   * TR1518 – nodo Role Manager con ids que no existen. El paso del caso manual que intenta quitar al último administrador
+   * NO se automatiza: si la protección fallara, dejaría el ambiente sin administrador. Aquí solo se usan un rol y un usuario
+   * temporales, y siempre la acción "add".
+   */
+  describe('TR1518 – Role Manager con ids inexistentes', () => {
+    const UNKNOWN = '00000000-0000-4000-8000-00000000dead';
+    const seen = {} as Record<'unknownUser' | 'unknownRole' | 'valid', { result: string; error: string; roles: string[] }>;
+    let roleId = '';
+
+    // Las ejecuciones van aquí para que un fallo de preparación no cuente como "expected fail" en BUG-17.
+    beforeAll(async () => {
+      roleId = await http.createRole('managed');
+      const { id: userId } = await http.createUser('managed');
+      for (const [key, user, role] of [['unknownUser', UNKNOWN, roleId], ['unknownRole', userId, UNKNOWN], ['valid', userId, roleId]] as const) {
+        const title = `${run}_rm_${key}`;
+        const wf = await http.create(
+          workflow(
+            `${run}_wf_rm_${key}`,
+            [onCreated(title, 'after'), textValue('2', user), textValue('3', role), node('4', 'RoleManager', { roleManager: { action: 'add' } }), END],
+            [edge('1.record', '2._trigger'), edge('2.value', '4.userId'), edge('3.value', '4.roleId'), edge('4.success', '9.end')],
+            true,
+          ),
+        );
+        expect((await http.createRecord(title)).status).toBe(201);
+        const { status, executionLog } = await http.firstExecution(wf.id);
+        seen[key] = { result: status, error: executionLog.find((n) => n.nodeType === 'RoleManager')?.error ?? '', roles: await http.rolesOf(userId) };
+      }
+    });
+
+    it('@core @security TR1518 – falla sin cambiar roles si el usuario o el rol no existen; con ids válidos asigna el rol', () => {
+      expect(seen.unknownUser).toMatchObject({ result: 'FAILED', roles: [] });
+      expect(seen.unknownRole).toMatchObject({ result: 'FAILED', roles: [], error: expect.stringMatching(/not found/i) });
+      expect(seen.unknownRole.error, 'sin errores internos').not.toMatch(LEAK);
+      expect(seen.valid).toEqual({ result: 'SUCCESS', error: '', roles: [roleId] });
+    });
+
+    // BUG-17 (tests/APIs/BACKEND_BUGS_REPORT.md; qaregression, 2026-12-29): con un usuario inexistente el historial muestra el
+    // INSERT de PostgreSQL con esquema, tabla y columnas. Cuando se corrija, este test fallará: cambiar `it.fails` por `it`.
+    it.fails('@core @security TR1518 – con un usuario inexistente el error lo explica y no expone SQL (BUG-17)', () => {
+      expect(seen.unknownUser.error).not.toMatch(LEAK);
+    });
   });
 });
 

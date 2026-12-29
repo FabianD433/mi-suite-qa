@@ -367,7 +367,7 @@ async function lastBody<T>(method: string, url: RegExp): Promise<T> {
 // Casos
 // ────────────────────────────────────────────────────────────────────────────────
 
-describe.skipIf(!ENABLED)('Studio › entidad temporal y uso final (QAA Test Case) @core @studio-schema', () => {
+describe.skipIf(!ENABLED)('Studio › entidad temporal y uso final (QAA Test Case) @studio-schema', () => {
   // DA-556
   it(`crea ${ENT.name} con el asistente "Add Internal Entity" (Name / Label → Attributes)`, async () => {
     const studio = new StudioPage(page);
