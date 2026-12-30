@@ -1,23 +1,30 @@
 /**
- * DatAscend (QA Regression) – Workflows por API (Fase 11A): nodos, disparadores, permisos y borrado de entidades.
+ * DatAscend (QA Regression) – Workflows por API (Fases 11A y 11B): nodos, disparadores, permisos y borrado de entidades.
  *
- * Casos del Test Run "Regression Test - DatAscend V 1.6.0": TR1274, TR1277, TR1281, TR1282, TR1302, TR1304, TR1347, TR1372 y
- * TR1373. Solo nightly: no llevan `@core` ni `@api-critical`. TR1274, TR1281 y TR1282 crean entidades temporales y llevan
- * `@studio-schema` (necesitan `DATASCEND_ALLOW_SCHEMA_CHANGES=true`). El ciclo de vida, "Run As User" y Role Manager están en
- * tests/workflows/workflows-extended.spec.ts.
+ * Casos del Test Run "Regression Test - DatAscend V 1.6.0":
+ *  - 11A: TR1274, TR1277, TR1281, TR1282, TR1302, TR1304, TR1347, TR1372 y TR1373.
+ *  - 11B: TR1374, TR1460, TR1467, TR1485, TR1486, TR1515, TR1516, TR1517 y TR1542.
+ * Solo nightly: no llevan `@core` ni `@api-critical`. TR1274, TR1281, TR1282 y TR1542 crean entidades temporales y llevan
+ * `@studio-schema` (necesitan `DATASCEND_ALLOW_SCHEMA_CHANGES=true`). El ciclo de vida, "Run As User" y Role Manager con ids
+ * inexistentes están en tests/workflows/workflows-extended.spec.ts.
  *
  * Los casos manuales son de UI. Aquí se comprueba lo que hay detrás: la respuesta, `GET /workflow/history/{executionId}` y
  * los registros. No se cubre lo que solo hace el navegador:
  *  - TR1302: el desplegable de zonas horarias (UTC primero) y el `startDate` que arma el editor. Aquí se envía ese payload.
  *  - TR1304: el mensaje en línea y que el editor no envíe la petición. Aquí se comprueba que el backend también la rechaza.
+ *  - TR1485: el buscador del selector. Aquí se comprueba el catálogo que lo llena.
+ *  - TR1542: que el formulario aplique las acciones (rellenar, bloquear, ocultar, impedir el guardado). Aquí se comprueban las
+ *    acciones que devuelve `POST /workflow/field-change`, la petición del formulario. Esas ejecuciones no dejan historial.
  *
- * SEGURIDAD DE DATOS: los workflows se disparan por un webhook propio (solo rol Administrator), por una hora única o por el
- * alta de un registro con un título exacto. Todo se llama `qa_e2e_wfn_<ts>_*` y se borra al terminar.
+ * SEGURIDAD DE DATOS: los workflows se disparan por un webhook propio (solo rol Administrator), por una hora única o por
+ * cambios en un registro o usuario temporal, filtrados por su título o email exacto. Role Manager solo toca roles y usuarios
+ * temporales. Todo se llama `qa_e2e_wfn_<ts>_*` y se borra al terminar.
  *
  * Comportamiento verificado (2026-12-30):
  *  - El webhook espera a que termine el workflow y responde `data: { <workflowId>: [<salida del End Node>] }`.
  *  - La respuesta y el historial muestran en camelCase los nombres con guion bajo (`mi_campo` → `miCampo`). Al guardar se usa el
  *    nombre real. TR1274 usa nombres de una palabra.
+ *  - `RecordRetrieved` sobre User se dispara al leer `/entities/{User}/{id}`, no `/users/{id}`.
  *  - Una entidad con registros no se puede borrar (400) aunque ningún workflow la use: TR1281 y TR1282 la dejan vacía.
  */
 import { randomUUID } from 'node:crypto';
@@ -117,17 +124,17 @@ interface Rule {
   open_parens: number;
   close_parens: number;
 }
-const rule = (connector: 'AND' | 'OR', field: string, operator: string, value: string | number, inputType: 'value' | 'input' = 'value'): Rule => ({
+const rule = (connector: 'AND' | 'OR', field: string, operator: string, value: string | number, inputType: 'value' | 'input' = 'value', group: '' | '(' | ')' = ''): Rule => ({
   id: randomUUID(),
   condition: { field, operator, value, inputType },
   connector,
-  open_parens: 0,
-  close_parens: 0,
+  open_parens: group === '(' ? 1 : 0,
+  close_parens: group === ')' ? 1 : 0,
 });
 
 /** Registros que devuelve el filtro de la tabla de la entidad. */
 async function tableRows(entity: string, rules: Rule[]): Promise<{ id: string; data: Data }[]> {
-  const query = rules.map(({ condition: c, connector }) => `key=${c.field}&operator=${c.operator}&value=${encodeURIComponent(c.value)}&condition=${connector}&open_parens=0&close_parens=0`).join('&');
+  const query = rules.map(({ condition: c, connector, open_parens, close_parens }) => `key=${c.field}&operator=${c.operator}&value=${encodeURIComponent(c.value)}&condition=${connector}&open_parens=${open_parens}&close_parens=${close_parens}`).join('&');
   return (await ok('filtrar la tabla', call('GET', `/entities/${entity}?${ACTIVE}&limit=100&page=1&${query}`))).data;
 }
 
@@ -147,12 +154,20 @@ const edges = (...list: [from: string, to: string][]) =>
     const [source, target] = [from.split('.'), to.split('.')];
     return { id: randomUUID(), source: source[0], sourceHandle: source.slice(1).join('.'), target: target[0], targetHandle: target.slice(1).join('.') };
   });
+/** Definición de un nodo en el catálogo que usa el editor. */
+async function nodeSchema(type: string): Promise<Record<string, Data>> {
+  const nodes = [(await ok('catálogo de nodos', call('GET', '/workflow/nodes'))).data].flat(3) as { type: string; fields: { properties: Record<string, Data> } }[];
+  const found = nodes.find((n) => n.type === type);
+  expect(found, `nodo ${type} en el catálogo`).toBeDefined();
+  return found!.fields.properties;
+}
 const constant = (id: string, type: string, value: unknown) => node(id, 'ConstantValue', { type, value });
 const extract = (id: string, field: string, type = 'string', extra: Data = {}) => node(id, 'ExtractProperty', { field, defaultValueType: type, ...extra });
 const webhook = (name: string) => node('1', 'WebHook', { method: 'POST', webhook: name, roles: [adminRole] });
 const END = node('9', 'EndNode');
-/** Disparador limitado al registro cuyo título es exactamente `title`. */
-const onCreated = (entity: string, title: string) => node('1', 'RecordCreated', { entity, hook: 'after', filter: [rule('AND', 'title', 'eq', title)] });
+/** Disparador limitado al registro cuyo `field` es exactamente `value`. */
+const onRecord = (type: string, entity: string, field: string, value: string) => node('1', type, { entity, hook: 'after', filter: [rule('AND', field, 'eq', value)] });
+const onCreated = (entity: string, title: string) => onRecord('RecordCreated', entity, 'title', title);
 
 function definition(name: string, nodes: WorkflowNode[], links: ReturnType<typeof edges>, active = true) {
   const now = new Date().toISOString();
@@ -199,14 +214,14 @@ const logOf = (run: Execution, type: string) => run.executionLog.filter((n) => n
 
 const listEntities = async (): Promise<{ id: string; objectName: string }[]> => (await ok('listar entidades', call('GET', `/entities/?${ACTIVE}`))).data;
 
-async function createEntity(key: string): Promise<string> {
+async function createEntity(key: string, extra: Record<string, string> = {}): Promise<string> {
   const name = `${RUN}_${key}`;
   const field = (n: string, label: string, type: string, required: boolean, editable = true) => ({ name: n, label, type, required, indexable: required, editable, comments: '', len: 0, size: 0 });
   const r = await call('POST', `/entities/?${ACTIVE}`, {
     object_name: name,
     object_label: name,
     listAs: ['title'],
-    fields: [field('id', 'id', 'integer', true, false), field('title', 'Title', 'string', true)],
+    fields: [field('id', 'id', 'integer', true, false), field('title', 'Title', 'string', true), ...Object.entries(extra).map(([n, type]) => field(n, n, type, false))],
   });
   const id = (await listEntities()).find((e) => e.objectName === name)?.id ?? '';
   expect(id, `crear ${name}: ${r.status} ${r.text.slice(0, 200)}`).not.toBe('');
@@ -221,20 +236,28 @@ const addRelation = (from: string, to: string, type: 'many-to-one' | 'many-to-ma
   return ok(`crear la relación ${name}`, call('PUT', `/entities/${from}?${ACTIVE}`, { relationships: [{ operation: 'add', data }] }));
 };
 
+const createRole = async (label: string): Promise<string> =>
+  first(await ok('crear rol', call('POST', '/roles/', { item: `${RUN}_role_${label}`, description: 'Temporal de la suite QA', dashboardCustomQuery: '' }))).id;
+
+async function createUser(label: string): Promise<{ id: string; email: string; password: string }> {
+  const [email, password] = [`${RUN}_${label}@yopmail.com`, `Qa!${randomUUID().slice(0, 8)}A9`];
+  const { id } = first(await ok('crear usuario', call('POST', '/users/', { firstName: 'QA', lastName: `Workflows ${label}`, email, password, active: true })));
+  temp.users.push({ id, email });
+  await ok('asignar dominio', call('POST', `/domains/${domain}/users/${id}`, {}));
+  return { id, email, password };
+}
+
 /** Usuario temporal con un rol que solo tiene los permisos indicados (`{ objeto: acciones }`). */
 async function createLimitedUser(grants: Record<string, string[]>): Promise<{ id: string; token: string }> {
-  const role = first(await ok('crear rol', call('POST', '/roles/', { item: `${RUN}_role`, description: 'Temporal de la suite QA', dashboardCustomQuery: '' })));
+  const roleId = await createRole('limited');
   const idsOf = async (path: string) => new Map(((await ok(path, call('GET', path))).data as { id: string; item: string }[]).map((x) => [x.item, x.id]));
   const [actions, objects] = [await idsOf('/roles/actions'), await idsOf('/roles/objects')];
   const permissions = Object.entries(grants).flatMap(([object, names]) => names.map((a) => ({ actionId: actions.get(a), objectId: objects.get(object), active: true, allowed: true })));
   expect(permissions.every((p) => p.actionId && p.objectId), 'acciones y objetos de los permisos').toBe(true);
-  await ok('permisos del rol', call('POST', `/data-studio/${role.id}/permission`, { permissions }));
+  await ok('permisos del rol', call('POST', `/data-studio/${roleId}/permission`, { permissions }));
 
-  const [email, password] = [`${RUN}_limited@yopmail.com`, `Qa!${randomUUID().slice(0, 8)}A9`];
-  const { id } = first(await ok('crear usuario', call('POST', '/users/', { firstName: 'QA', lastName: 'Workflows limitado', email, password, active: true })));
-  temp.users.push({ id, email });
-  await ok('asignar dominio', call('POST', `/domains/${domain}/users/${id}`, {}));
-  await ok('asignar rol', call('PUT', `/roles/${role.id}/users/${id}`, {}));
+  const { id, email, password } = await createUser('limited');
+  await ok('asignar rol', call('PUT', `/roles/${roleId}/users/${id}`, {}));
   return { id, token: await loginWithRetry(email, password) };
 }
 
@@ -353,8 +376,7 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Workflows por API', () =>
   const schedule = (name: string, data: Data, active: boolean) => definition(name, [node('1', 'ScheduleTrigger', data), END], edges(['1.timestamp', '9.end']), active);
 
   it('TR1302 – UTC es la zona por defecto, `startDate` conserva su offset y el workflow corre a la hora local configurada', async () => {
-    const catalog = [(await ok('catálogo de nodos', call('GET', '/workflow/nodes'))).data].flat(3) as { type: string; fields: { properties: Data } }[];
-    expect(catalog.find((n) => n.type === 'ScheduleTrigger')?.fields.properties.timezone).toMatchObject({ type: 'string', default: 'UTC' });
+    expect((await nodeSchema('ScheduleTrigger')).timezone).toMatchObject({ type: 'string', default: 'UTC' });
 
     // Payload del caso: 10:00 en Bogotá.
     const data = { mode: 'once', time: '10:00:00', timezone: 'America/Bogota', startDate: '2099-07-15T10:00:00-05:00' };
@@ -515,6 +537,164 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Workflows por API', () =>
       expect(await edited(both, ['Nombre', 'Estado'], { Nombre: title('rojo'), Estado: 'Backlog' }), 'dos entradas').toEqual(['rojo3']);
       expect(await results(slug, both, { Nombre: title('rojo'), Estado: 'Done' }), 'dos entradas, otro estado').toEqual(['rojo1', 'rojo2']);
     }, 60_000);
+
+    it('TR1374 – agrupa reglas y las combina con otra de fuera del grupo, también con una entrada dentro', async () => {
+      const slug = `${RUN}_groups`;
+      const byName = rule('AND', TITLE, 'lk', title('rojo'), 'value', '(');
+      const done = rule('AND', STATUS, 'eq', 'Done', 'value', ')');
+      const { id } = await create(filtering(slug, [byName, done]));
+      const edited = async (filter: Rule[], values?: Record<string, string>) => {
+        await ok('editar las reglas', update(id, filtering(slug, filter, Object.keys(values ?? {}))));
+        return results(slug, filter, values);
+      };
+      expect(await results(slug, [byName, done]), '(A y B)').toEqual(['rojo1', 'rojo2']);
+      expect(await edited([byName, done, rule('OR', ORDER, 'eq', 1)]), '(A y B) o C').toEqual(['gris', 'rojo1', 'rojo2']);
+      expect(await edited([byName, done, rule('AND', ORDER, 'eq', 1)]), '(A y B) y C').toEqual(['rojo1']);
+      const input = rule('AND', TITLE, 'lk', 'Nombre', 'input', '(');
+      expect(await edited([input, done, rule('OR', ORDER, 'eq', 1)], { Nombre: title('azul') }), '(entrada y B) o C').toEqual(['azul', 'gris', 'rojo1']);
+      // Con AND dentro, los paréntesis no cambian el resultado. Aquí sí: sin ellos entrarían los tres rojos.
+      expect(await edited([byName, { ...done, connector: 'OR' }, rule('AND', ORDER, 'eq', 1)]), '(A o B) y C').toEqual(['rojo1']);
+    }, 60_000);
+  });
+
+  // ── Record Selector y String Template ──────────────────────────────────────────
+
+  it('TR1460 – Record Selector devuelve el id del registro y el de la entidad como texto', async () => {
+    const recordID = await addRecord(SPRINT.id, { [SPRINT.textField]: `${RUN}_selected` });
+    const slug = `${RUN}_selector`;
+    await create(
+      definition(
+        slug,
+        [webhook(slug), node('2', 'RecordSelector', { recordSelector: { entityID: SPRINT.id, domainID: domain, recordID } }), node('3', 'GetRecord', { entity: SPRINT.id }), END],
+        edges(['1.data', '2._trigger'], ['2.recordID', '3.recordId'], ['3.record', '9.end']),
+      ),
+    );
+    const { output, run } = await fire(slug, {});
+    expect(logOf(run, 'RecordSelector').map((n) => n.outputs)).toEqual([{ entityID: SPRINT.id, recordID }]);
+    expect(output, 'el id sirve para leer el registro').toMatchObject({ id: recordID, data: { [SPRINT.textField]: `${RUN}_selected` } });
+  });
+
+  it('TR1467 – String Template sustituye todas las variables por los valores recibidos', async () => {
+    const slug = `${RUN}_template`;
+    const template = 'Hola {{val.nombre}}: {{val.tareas[0].titulo}} y {{val.tareas[1].titulo}} ({{val.total}}).';
+    await create(definition(slug, [webhook(slug), node('2', 'StringTemplate', { template }), END], edges(['1.data', '2.input'], ['2.output', '9.end'])));
+    for (const [nombre, total] of [['Ana Ñúñez', 2], ['Luis', 0]] as const) {
+      const { output, run } = await fire(slug, { nombre, total, tareas: [{ titulo: 'Uno' }, { titulo: 'Dos' }] });
+      expect(output).toBe(`Hola ${nombre}: Uno y Dos (${total}).`);
+      expect(logOf(run, 'StringTemplate').map((n) => n.outputs), 'visible en el historial').toEqual([{ output }]);
+    }
+  });
+
+  // ── Disparadores sobre User ────────────────────────────────────────────────────
+
+  describe('Disparadores sobre la entidad User', () => {
+    const TRIGGERS = ['RecordCreated', 'RecordUpdated', 'RecordDeleted', 'RecordRetrieved'] as const;
+    let userEntity = '';
+
+    beforeAll(async () => {
+      const options = (await nodeSchema('RecordCreated')).entity.anyOf as { const: string; title: string }[];
+      userEntity = options.find((o) => o.title === 'User')?.const ?? '';
+      expect(userEntity, 'entidad User').not.toBe('');
+    });
+
+    it('TR1485 – User aparece una sola vez y habilitada en el selector de cada disparador, y se puede guardar', async () => {
+      for (const type of TRIGGERS) {
+        const options = (await nodeSchema(type)).entity.anyOf as Data[];
+        expect(options.filter((o) => o.title === 'User' || o.const === userEntity), type).toEqual([{ const: userEntity, title: 'User' }]);
+        const wf = await create(definition(`${RUN}_user_${type}`, [onRecord(type, userEntity, 'email', `${RUN}_nadie@yopmail.com`), END], edges(['1.record', '9.end']), false));
+        expect((await ok('leer workflow', call('GET', `/workflow/${wf.id}`))).data.nodes[0].data, type).toMatchObject({ entity: userEntity });
+      }
+    });
+
+    it('TR1486 – crear, leer, editar y borrar un usuario dispara su workflow, sin datos sensibles en el historial', async () => {
+      const email = `${RUN}_observed@yopmail.com`;
+      const wfs = {} as Record<(typeof TRIGGERS)[number], string>;
+      for (const type of TRIGGERS) wfs[type] = (await create(definition(`${RUN}_on_${type}`, [onRecord(type, userEntity, 'email', email), END], edges(['1.record', '9.end'])))).id;
+
+      const user = await createUser('observed');
+      expect(user.email).toBe(email);
+      /** Comprueba la última de las `count` ejecuciones del disparador y que ni sus claves ni sus valores incluyan datos sensibles. */
+      const expectRun = async (type: (typeof TRIGGERS)[number], expected: Data, count = 1) => {
+        const run = await lastExecution(wfs[type], count);
+        expect(run, type).toMatchObject({ status: 'SUCCESS', triggerSource: type, triggerData: { data: { record: { id: user.id, email, ...expected } } } });
+        expect(run.executionLog.filter((n) => n.error), type).toEqual([]);
+        const keys: string[] = [];
+        const raw = JSON.stringify(run, (key, value) => (keys.push(key), value));
+        expect(keys, 'control: se revisan los datos del usuario').toContain('firstName');
+        expect(keys.filter((k) => /passw|token|session|hash|secret|salt/i.test(k)), `${type}: claves sensibles`).toEqual([]);
+        expect(raw.includes(user.password) || /\$2[aby]\$\d\d\$/.test(raw), `${type}: contraseña o hash`).toBe(false);
+      };
+      await expectRun('RecordCreated', { firstName: 'QA' });
+      await expectRun('RecordRetrieved', { firstName: 'QA' }); // asignar el dominio también lee al usuario
+      await ok('leer el usuario', call('GET', `/entities/${userEntity}/${user.id}?${ACTIVE}`));
+      await expectRun('RecordRetrieved', { firstName: 'QA' }, 2);
+      await ok('editar el usuario', call('PUT', `/users/${user.id}`, { firstName: 'QaEditado', lastName: 'Workflows observed', email, active: true }));
+      await expectRun('RecordUpdated', { firstName: 'QaEditado' });
+      const removed = await deleteOrInactivateUser(user.id, { token });
+      expect(removed.outcome, 'borrar o inactivar').not.toBe('failed');
+      temp.users = temp.users.filter((u) => u.id !== user.id);
+      await expectRun('RecordDeleted', { firstName: 'QaEditado' });
+    }, 90_000);
+  });
+
+  // ── Role Manager ───────────────────────────────────────────────────────────────
+
+  describe('Nodo Role Manager', () => {
+    const roles = {} as Record<'a' | 'b' | 'c' | 'd', string>;
+    type Key = keyof typeof roles;
+    let userId = '';
+
+    beforeAll(async () => {
+      for (const key of ['a', 'b', 'c', 'd'] as const) roles[key] = await createRole(key);
+      userId = (await createUser('managed')).id;
+    }, 60_000);
+
+    /** Roles del usuario, con repetidos si los hubiera. */
+    const current = async (): Promise<string[]> => {
+      const list: { id: string }[] = (await ok('roles del usuario', call('GET', `/users-data/${userId}/roles`))).data;
+      return list.map((r) => (Object.keys(roles) as Key[]).find((k) => roles[k] === r.id) ?? r.id).sort();
+    };
+    /** Ejecuta la acción con un solo id (`roleId`) o con una lista (`roleIds`) y devuelve los roles resultantes. */
+    async function manage(action: 'add' | 'remove' | 'replace', target: Key | Key[]): Promise<string[]> {
+      const many = Array.isArray(target);
+      const slug = `${RUN}_${action}_${many ? 'many' : 'one'}`;
+      await create(
+        definition(
+          slug,
+          [webhook(slug), extract('2', 'userId'), many ? extract('3', 'roles', 'array', { defaultValue: '[]' }) : extract('3', 'roles'), node('4', 'RoleManager', { roleManager: { action } }), END],
+          edges(['1.data', '2.record'], ['1.data', '3.record'], ['2.value', '4.userId'], ['3.value', many ? '4.roleIds' : '4.roleId'], ['4.success', '9.end']),
+        ),
+      );
+      const ids = many ? target.map((k) => roles[k]) : roles[target];
+      const { output, run } = await fire(slug, { userId, roles: ids });
+      expect(output).toBe(true);
+      expect(logOf(run, 'RoleManager').map((n) => [n.inputs, n.outputs])).toEqual([[{ userId, [many ? 'roleIds' : 'roleId']: ids }, { success: true }]]);
+      return current();
+    }
+    async function startWith(...keys: Key[]): Promise<void> {
+      const now = await current();
+      for (const k of keys) if (!now.includes(k)) await ok(`asignar ${k}`, call('PUT', `/roles/${roles[k]}/users/${userId}`, {}));
+      for (const k of now) if (!keys.includes(k as Key)) await ok(`quitar ${k}`, call('DELETE', `/roles/${roles[k as Key]}/users/${userId}`));
+      expect(await current(), 'roles iniciales').toEqual(keys);
+    }
+
+    it('TR1515 – "Assign Roles" suma un rol o una lista sin quitar ni duplicar los que ya tenía', async () => {
+      await startWith('a');
+      expect(await manage('add', 'b'), 'un rol').toEqual(['a', 'b']);
+      expect(await manage('add', ['b', 'c', 'd']), 'lista con uno que ya tenía').toEqual(['a', 'b', 'c', 'd']);
+    }, 60_000);
+
+    it('TR1516 – "Revoke Roles" quita solo el rol o la lista indicados', async () => {
+      await startWith('a', 'b', 'c', 'd');
+      expect(await manage('remove', 'b'), 'un rol').toEqual(['a', 'c', 'd']);
+      expect(await manage('remove', ['c', 'd']), 'lista').toEqual(['a']);
+    }, 60_000);
+
+    it('TR1517 – "Replace All Roles" deja exactamente el rol o la lista indicados', async () => {
+      await startWith('a', 'b');
+      expect(await manage('replace', 'c'), 'un rol').toEqual(['c']);
+      expect(await manage('replace', ['a', 'd']), 'lista').toEqual(['a', 'd']);
+    }, 60_000);
   });
 
   // ── Con entidades temporales ───────────────────────────────────────────────────
@@ -589,6 +769,47 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Workflows por API', () =>
       await ok('borrar el workflow', call('DELETE', `/workflow/${data.wf.id}`));
       await ok('borrar la entidad', deleteEntity(data.entity));
       expect((await call('GET', `/entities/${data.entity}/fields?${ACTIVE}`)).status).toBe(404);
+    }, 300_000);
+
+    it('TR1542 – los nodos de Smart Field calculan un valor, bloquean, ocultan e invalidan campos según el valor de otro', async () => {
+      const entity = await createEntity('smart', { a: 'integer', b: 'integer', c: 'string' });
+      const recordId = await addRecord(entity, { title: 'smart', a: 1, c: 'intacto' });
+      /** Workflow de tipo Entity que reacciona al campo "a". */
+      const smart = async (key: string, nodes: WorkflowNode[], links: [string, string][]) => {
+        const body = definition(`${RUN}_smart_${key}`, [node('1', 'FieldValueChange', { entity, field: 'a' }), ...nodes, END], edges(...links));
+        return create({ ...body, type: 'Entity' });
+      };
+      /** Lo que recibe el formulario al cambiar "a": `{ campo.propiedad: valor }`. */
+      const change = async (a: number | null): Promise<Data> => {
+        const { data } = await ok('cambiar "a"', call('POST', '/workflow/field-change', { entity, field: 'a', record: { id: recordId, title: 'smart', a, c: 'intacto' } }));
+        expect(data.field).toBe('a');
+        return Object.fromEntries((data.uiActions as Data[]).map((x) => [`${x.elementId}.${x.stateProperty}`, x.stateValue]));
+      };
+      const drop = async (id: string) => ok('borrar workflow', call('DELETE', `/workflow/${id}`));
+
+      // Set Field Value: B = A × 3. El formulario guarda el valor con el registro.
+      const value = await smart('value', [constant('2', 'number', 3), node('3', 'MathOperation', { operation: 'multiply' }), node('4', 'SetFieldValue', { fieldName: 'b' })], [['1.value', '3.number1'], ['2.value', '3.number2'], ['3.result', '4.value'], ['4.success', '9.end']]);
+      expect(await change(5)).toEqual({ 'b.value': 15 });
+      const actions = await change(7);
+      expect(actions).toEqual({ 'b.value': 21 });
+      await ok('guardar el registro', call('PATCH', `/entities/${entity}?${ACTIVE}&filter%5Bid%5D=${recordId}`, { a: 7, b: actions['b.value'] }));
+      expect(await readRecord(entity, recordId), 'el valor calculado persiste').toMatchObject({ title: 'smart', a: 7, b: 21, c: 'intacto' });
+      await drop(value.id);
+      expect(await change(5), 'sin workflows no hay acciones').toEqual({});
+
+      // Editability y Visibility: solo cuando A vale 10.
+      for (const [type, field, state] of [['SetFieldEditability', 'enabled', 'editability'], ['SetFieldVisibility', 'visible', 'visibility']] as const) {
+        const wf = await smart(field, [constant('2', 'number', 10), node('3', 'Equals'), node('4', type, { fieldName: 'c', [field]: false })], [['1.value', '3.value1'], ['2.value', '3.value2'], ['3.equals', '4._trigger'], ['4.success', '9.end']]);
+        expect(await change(10), type).toEqual({ [`c.${state}`]: false });
+        expect(await change(11), `${type} con otro valor`).toEqual({});
+        await drop(wf.id);
+      }
+
+      // Validity: B no es válido si A está vacío.
+      const message = 'Completa A antes de B';
+      await smart('validity', [node('3', 'IsEmpty'), node('4', 'SetFieldValidity', { fieldName: 'b', validity: false, message })], [['1.value', '3.value'], ['3.isEmpty', '4._trigger'], ['4.success', '9.end']]);
+      expect(await change(null)).toEqual({ 'b.validity': { valid: false, message } });
+      expect(await change(3), 'con A relleno').toEqual({});
     }, 300_000);
   });
 });

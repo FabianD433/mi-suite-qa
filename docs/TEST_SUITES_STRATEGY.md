@@ -5,7 +5,7 @@
 | **Fuente de casos** | `Exploratory/Inputs/Regression_Test_-_DatAscend_V_1_6_0_15-12-26-21-12-52.csv` (Test Run manual de QA Touch, 402 casos) |
 | **Suite** | `tests/` (Vitest + Vibium para E2E, `tests/APIs/` para API) |
 | **Hallazgos considerados** | SR-BUG-02/03/04/11 (exploratorio de self-relations en QA2), TR1264 (Failed en el run manual), TC1600 (estabilizado en `0e4a3ec`) |
-| **Fecha** | 2026-12-21. Última actualización: 2026-12-30 (Fase 11A) |
+| **Fecha** | 2026-12-21. Última actualización: 2026-12-30 (Fase 11B) |
 | **Estado** | Tags y scripts aplicados; Fases 5 a 9 cerradas; Fase 10 en curso. En las tablas, **Falta** indica un test que todavía no existe. Cobertura del Test Run por caso: `Exploratory/Reports/Cobertura_Regression_v1_6_0.md` |
 
 ---
@@ -15,8 +15,8 @@
 | Dato | Valor |
 |---|---|
 | CSV de regresión | 402 casos manuales: 353 `critical`, 42 `high`, 7 `medium`. La prioridad de QA Touch no sirve para seleccionar, así que esta estrategia usa su propio criterio (§2). |
-| Suite actual | 420 tests (148 de API y 272 de E2E) en 25 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
-| Huecos críticos | Archivos, filtros guardados y la mayor parte de los nodos de Workflows. Reports, revisiones y Workflows ya tienen tests de API; las relaciones entre registros, de UI y API en nightly. |
+| Suite actual | 429 tests (157 de API y 272 de E2E) en 25 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
+| Huecos críticos | Parte de los nodos de Workflows (p. ej. caché, correo, WhatsApp e IA). Reports, revisiones y Workflows ya tienen tests de API; las relaciones entre registros, de UI y API en nightly. |
 | Limitaciones | `reports.spec.ts` solo tiene fixture para `qaregression` y se omite en QA2 y QA3. `studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true` en qaregression. Todo el E2E corre en serie porque usa una sola cuenta compartida. |
 
 ### Renombre de los bugs exploratorios: `SR-BUG-*`
@@ -234,7 +234,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1182 | Workflows | @core | Actualizar un registro dispara una notificación | Existe: `workflows-extended.spec` | 15 s (API) |
 | TR1348 | Workflows | @core @security | El workflow se ejecuta con el usuario configurado en "Run As User" | Existe: `workflows-extended.spec` | 15 s (API) |
 | TR1281/1282 | Workflows | @studio-schema | Bloquea borrar una entidad que tiene un workflow vinculado, activo o inactivo | Existe en nightly: `workflows.api.spec` (Fase 11A) | 8 s (API) |
-| TR1542 | Workflows | @core | El nodo Smart Field se ejecuta y el efecto llega al registro | **Falta** | 40 s |
+| TR1542 | Workflows | @studio-schema | Los nodos Smart Field se ejecutan y el efecto llega al registro | Existe (parcial) en nightly: `workflows.api.spec` (Fase 11B). Falta el formulario (UI) | 6 s (API) |
 | TR1518 | Workflows | @core @security | Role Manager con ID inválido y protección contra autobloqueo | Existe (parcial): `workflows-extended.spec`. IDs inválidos, con un `it.fails` (BUG-17). No se prueba quitar al último administrador, por seguridad | 10 s (API) |
 | TR1189 | Notifications | @core | Marcar como leída | Existe: `notifications.spec` | 15 s |
 | TR1190 | Notifications | @core | Borrar una notificación | Existe | 15 s |
@@ -294,7 +294,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 - **Todos los `it.fails` y la regresión completa.** El resumen de CI los muestra como "expected fail".
 - **`@studio-schema`:** crear o borrar entidades y relaciones, el editor de layouts (TR1488–1492, TR1546–1549) y las validaciones de Studio. Solo en qaregression, por el riesgo de BUG-12 y por los cambios de esquema.
 - **Workflows ampliado (Fase 7):** ciclo de vida, disparo por alta de registro, validaciones, permisos, editor y duplicado (ver la tabla de Fase 7).
-- **Workflows completo:** nodos Schedule, String Template, Advanced Filter, Record Selector, Map y Role Manager (TR1300–1304, TR1366, TR1372–1376, TR1455–1467, TR1514–1517). TR1302, TR1304, TR1372 y TR1373 ya están (Fase 11A).
+- **Workflows completo:** nodos Schedule, String Template, Advanced Filter, Record Selector, Map y Role Manager (TR1300–1304, TR1366, TR1372–1376, TR1455–1467, TR1514–1517). Ya están TR1302, TR1304, TR1372 y TR1373 (Fase 11A), y TR1374, TR1460, TR1467 y TR1515–1517 (Fase 11B).
 - **Reports pesados o visuales:** más de 1M de filas (TR1578), concurrencia y cancelación (TR1577/1579), mapeo de colores (TR1471–1475), arrastrar widgets (TR1512), scroll de dropdowns (TR1133).
 - **Paginación, orden y "rows per page"** en Roles, Domains y Users (TR1006–1013, TR1273, TR1031, TR0642, TC1526).
 - **Entities ampliado (Fase 6):** paginación, tamaño de página, orden, filtros combinados y campos requeridos (ver la tabla siguiente).
@@ -333,7 +333,7 @@ Archivo: `tests/workflows/workflows-extended.spec.ts`. WF-API-01, 02 y 03 llevan
 | WF-UI-01 | UI | El editor exige disparador, End Node y nombre; renombrar, activar y filtrar el listado | Existe | 22 s |
 | TR1354 | UI | "Duplicate" exige un nombre y crea una copia inactiva con la misma definición | Existe | 11 s |
 
-De los casos de Workflows previstos en `@core` (§4.3), TR1182, TR1348 y TR1518 se añadieron en la Fase 10. TR1281 se añadió en la Fase 11A, solo en nightly. Sigue pendiente TR1542.
+De los casos de Workflows previstos en `@core` (§4.3), TR1182, TR1348 y TR1518 se añadieron en la Fase 10. TR1281 y TR1542 se añadieron en la Fase 11 (A y B), solo en nightly.
 
 ### Fase 8: Studio ampliado (2026-12-28)
 
@@ -378,9 +378,9 @@ Bloques P0, P2 y P4. BUG-15, BUG-16 y TR1355 corren en nightly; el resto, en cad
 
 **Flujos de usuario (P3, 2026-12-30):** `tests/entities/entities-user-flows.spec.ts`, 7 tests sin `it.fails`, solo con `@studio-schema`. Cubre TR1159 (dos tests), TR1264, TR1414, TR1415, TR1587 y TR1590 con una entidad, un rol y dos usuarios temporales. TR1264 no se reproduce: el menú de "@" solo aparece si el atributo de texto tiene `canReferenceUsers: true` y el usuario tiene "Get" sobre `user`.
 
-### Fase 11A: Workflows por API (2026-12-30)
+### Fases 11A y 11B: Workflows por API (2026-12-30)
 
-Archivo: `tests/APIs/workflows.api.spec.ts`, 10 tests (1 `it.fails`), solo en nightly. Comprueba la respuesta, el historial de la ejecución y los registros. TR1274, TR1281 y TR1282 crean entidades temporales y llevan `@studio-schema`; los demás no llevan tag.
+Archivo: `tests/APIs/workflows.api.spec.ts`, 19 tests (1 `it.fails`), solo en nightly: 10 de la 11A y 9 de la 11B. Comprueba la respuesta, el historial de la ejecución y los registros. TR1274, TR1281, TR1282 y TR1542 crean entidades temporales y llevan `@studio-schema`; los demás no llevan tag.
 
 | ID | Qué valida | Estado |
 |---|---|---|
@@ -391,6 +391,13 @@ Archivo: `tests/APIs/workflows.api.spec.ts`, 10 tests (1 `it.fails`), solo en ni
 | TR1304 | Schedule Trigger: el backend rechaza menos de 30 s | Existe (parcial): falta el mensaje en línea y el bloqueo del editor (UI) |
 | TR1347 | Sin "Run As User" se usan los permisos de quien dispara | Existe |
 | TR1372, TR1373 | Advanced Filter con reglas fijas y con entradas, con AND y OR | Existe |
+| TR1374 | Advanced Filter con reglas agrupadas | Existe |
+| TR1460 | Record Selector devuelve los ids del registro y de la entidad | Existe |
+| TR1467 | String Template sustituye todas las variables | Existe |
+| TR1485 | User disponible en el selector de los disparadores de registro | Existe (parcial): falta el buscador del selector (UI) |
+| TR1486 | Los cuatro disparadores sobre User, sin datos sensibles en el historial | Existe |
+| TR1515, TR1516, TR1517 | Role Manager asigna, revoca y reemplaza un rol o una lista | Existe |
+| TR1542 | Smart Fields: valor, edición, visibilidad y validez | Existe (parcial): falta que el formulario aplique las acciones (UI) |
 
 ---
 
@@ -408,7 +415,7 @@ Archivo: `tests/APIs/workflows.api.spec.ts`, 10 tests (1 `it.fails`), solo en ni
 | `APIs/tenant-isolation-contracts.api.spec.ts` | `Contratos · validación estricta con Zod` | `@api-critical` |
 | | `OWASP API1 · aislamiento entre dominios` | `@api-critical @security` |
 | `APIs/reports-critical.spec.ts` | `Reports · motor por API` (2026-12-22) | `@reports-critical` |
-| `APIs/workflows.api.spec.ts` | `Con entidades temporales` (con gate, Fase 11A, 2026-12-30); el resto, sin tag | `@studio-schema` (nightly) |
+| `APIs/workflows.api.spec.ts` | `Con entidades temporales` (con gate, Fases 11A y 11B, 2026-12-30); el resto, sin tag | `@studio-schema` (nightly) |
 | `APIs/data-integrity.api.spec.ts` | Dos bloques (Fase 10, 2026-12-29) | `@api-critical` en TR1005, TR1401 y TR1002/TR1026; `@studio-schema` (nightly, con gate) en BUG-15, BUG-16 y TR1355 |
 | `login.spec.ts` | `Login` | `@core` |
 | `dashboard/dashboard.spec.ts` | `TC1424 – Happy Path` | `@core` (la sesión en español queda en nightly) |
@@ -497,7 +504,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 
 ### Conteo por tag (tests de Vitest existentes, 2026-12-30)
 
-**Total: 420 tests** en 25 archivos (148 de API y 272 de E2E), con 37 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 429 tests** en 25 archivos (157 de API y 272 de E2E), con 37 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
@@ -508,7 +515,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 | `@reports` (solo nightly) | 9 | 0 | 9 | 1 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 74 | 43 | 31 | 8 |
-| `@studio-schema` | 60 | 10 | 50 | 14 |
+| `@studio-schema` | 61 | 11 | 50 | 14 |
 | Sin tag (solo nightly) | 79 | 4 | 75 | 4 |
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
