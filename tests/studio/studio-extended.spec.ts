@@ -1,13 +1,13 @@
 /**
  * DatAscend (QA Regression) – Studio: cobertura ampliada (Fase 8). Validaciones de nombres, edición y borrado de
- * atributos, Required / Unique / Options, layouts de listado, edición y lectura, cambio de tipo de una relación entre dos
- * entidades distintas y bloqueo del borrado con registros. El alta de entidades, los permisos, las traducciones, las
+ * atributos, Required / Unique / Options, layouts de listado, edición y lectura, alta (1:1, 1:M y M:M), cambio de tipo y
+ * borrado de relaciones entre dos entidades distintas, y bloqueo del borrado con registros. El alta de entidades, los permisos, las traducciones, las
  * revisiones y el borrado de una entidad vacía están en studio.spec.ts.
  *
  * CAMBIA EL ESQUEMA del ambiente: solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true` y contra QA Regression. Solo lleva
  * `@studio-schema`, así que corre en nightly y no en el push a `main`. No usa self-relations.
  *
- * Datos: dos entidades temporales, `qa_e2e_stx_a_<ts>` y `qa_e2e_stx_b_<ts>`, creadas por API esperando a que cada POST
+ * Datos: cuatro entidades temporales, `qa_e2e_stx_{a,b,c,d}_<ts>` (C y D solo para el alta y el borrado de relaciones), creadas por API esperando a que cada POST
  * termine (BUG-12: cortarlo deja la entidad sin tabla). El prefijo es distinto del de studio.spec.ts, cuya limpieza no las
  * toca. Al terminar se borran registros y entidades, y se comprueba por API que no quede ninguna.
  *
@@ -25,6 +25,7 @@ import { EntityRecordsPage } from '../support/pages/EntityRecordsPage';
 import { buttonByText, clickButton, clickElement, clickUntil, selectByValue, setCheckbox } from '../support/pages/reportDom';
 import { ENTITY_PANEL_SEL, ENTITY_PANEL_TEXT, type StudioEntityPanel } from '../support/pages/StudioEntityPanel';
 import { STUDIO_SEL, StudioPage, apiEntities, waitForApiEntity, type ApiEntity } from '../support/pages/StudioPage';
+import type { RelationshipInput } from '../support/pages/StudioRelationshipDialog';
 import { TreeSelect } from '../support/pages/TreeSelect';
 import { api, loggedInPage, navigate } from '../support/session';
 
@@ -69,7 +70,7 @@ let recordsA: EntityRecordsPage;
  * contiene la aserción del defecto. Si falta el dato (el test normal falló antes o no se ejecutó), termina sin error y
  * Vitest lo marca en rojo, en vez de darlo por bueno por otro motivo.
  */
-const observed: { duplicateToast?: string; formLabels?: string[]; unlinked?: Data; blockedToast?: string } = {};
+const observed: { duplicateToast?: string; formLabels?: string[]; unlinked?: Data; blockedToast?: string; parentChildren?: { read: string[]; expected: string[] } } = {};
 const EDITED_LABEL = 'Summary editado';
 
 // ── API ─────────────────────────────────────────────────────────────────────────
@@ -144,19 +145,19 @@ async function cleanup(): Promise<void> {
 // ── Studio ──────────────────────────────────────────────────────────────────────
 
 /**
- * Abre Studio desde cero y el panel de la entidad A. Al abrirse, el panel pide sus permisos y después otra vez la lista de
+ * Abre Studio desde cero y el panel de la entidad (por defecto, A). Al abrirse, el panel pide sus permisos y después otra vez la lista de
  * entidades, y esa respuesta reinicia el formulario: se espera a ella y a que la red quede en reposo 1 s, para no perder lo
  * que se escriba.
  */
-async function openPanel(): Promise<StudioEntityPanel> {
+async function openPanel(id = aId): Promise<StudioEntityPanel> {
   const studio = new StudioPage(page);
   await studio.goto();
-  const panel = await studio.openEntity(aId);
+  const panel = await studio.openEntity(id);
   await waitUntil(
     page,
     `(() => {
       const reqs = window.__reqs ?? [];
-      const permissions = reqs.findLastIndex(r => r.url.includes('/entities/${aId}/permissions'));
+      const permissions = reqs.findLastIndex(r => r.url.includes('/entities/${id}/permissions'));
       const reload = reqs.slice(permissions + 1).filter(r => /\\/entities\\/\\?version=active$/.test(r.url));
       const idle = reqs.every(r => r.status !== 0);
       if (!idle || window.__idleCount !== reqs.length) { window.__idleCount = idle ? reqs.length : -1; window.__idleSince = Date.now(); }
@@ -185,10 +186,10 @@ const panelErrors = () => evalJson<string[]>(page, `[...document.querySelectorAl
 const writes = async () => (await trackedRequests(page)).filter((r) => r.method !== 'GET');
 
 /** Save del panel: espera el PUT y el toast, y devuelve su cuerpo. Exige que sea la única escritura. */
-async function savePanel(panel: StudioEntityPanel): Promise<{ fields?: { operation: string; target?: string; data?: Data }[]; relationships?: { operation: string; data: Data }[]; properties?: Data }> {
+async function savePanel(panel: StudioEntityPanel, id = aId): Promise<{ fields?: { operation: string; target?: string; data?: Data }[]; relationships?: { operation: string; target?: string; data: Data }[]; properties?: Data }> {
   await resetTracking(page);
   await panel.save();
-  const put = await waitForRequest(page, 'PUT', new RegExp(`/api/v1/entities/${aId}\\?version=active$`));
+  const put = await waitForRequest(page, 'PUT', new RegExp(`/api/v1/entities/${id}\\?version=active$`));
   expect(put.status, `PUT: ${put.resp}`).toBe(200);
   await waitForToast(page, ENTITY_PANEL_TEXT.updated);
   expect((await writes()).map((r) => r.method), 'un único PUT').toEqual(['PUT']);
@@ -594,5 +595,184 @@ describe.skipIf(!ENABLED)('Studio ampliado · atributos, layouts y relaciones @s
   it.fails('STX-08b (TR0988) – el aviso de borrado bloqueado explica que la entidad tiene registros (BUG: hoy es genérico)', () => {
     if (observed.blockedToast === undefined) return;
     expect(observed.blockedToast).toMatch(/record/i);
+  });
+
+  describe('Alta y borrado de relaciones', () => {
+    const C = { name: `qa_e2e_stx_c_${stamp}`, label: `QA STX C ${stamp}` };
+    const D = { name: `qa_e2e_stx_d_${stamp}`, label: `QA STX D ${stamp}` };
+    let cId = '';
+    let dId = '';
+
+    interface ApiRelation {
+      relationName: string;
+      relationshipType: string;
+      localName: string;
+      foreignName: string;
+      lEntity: string;
+      rEntity: string;
+      lKey: string;
+      rKey: string;
+    }
+    const apiRelations = async (id: string) => {
+      const r = await api<{ data: ApiRelation[] }>(page, 'GET', `/api/v1/entities/${id}/relationships?version=active`);
+      expect(r.status, 'leer las relaciones').toBe(200);
+      return r.json.data;
+    };
+    /** Relaciones del panel, también las de "Relations from other entities": Studio lista ahí las M:M propias. */
+    const RELATION_ROWS = `[...document.querySelectorAll('${PANEL} [role=row]:not(.rdt_TableHeadRow)')].filter(r => !r.querySelector('input') && r.querySelectorAll('[role=cell]').length >= 4)`;
+    const panelRelations = () => evalJson<string[][]>(page, `${RELATION_ROWS}.map(r => [...r.querySelectorAll('[role=cell]')].slice(0, 4).map(c => c.innerText.trim()))`);
+
+    const addTitled = async (id: string, title: string): Promise<string> => {
+      const r = await postRecord(id, { title: `qa_e2e_stx_${title}` });
+      expect(r.status, `alta de ${title}: ${r.json?.message}`).toBe(201);
+      return r.json.data[0].id;
+    };
+    const link = async (id: string, record: string, relation: string, targets: string[]) => {
+      const body = { [relation]: targets.map((t) => ({ record: { id: t }, operation: 'add' })) };
+      const r = await api<{ message: string }>(page, 'PATCH', `/api/v1/entities/${id}?version=active&filter%5Bid%5D=${record}`, body);
+      expect(r.status, `vincular ${relation}: ${r.json?.message}`).toBe(200);
+    };
+    /** Datos del registro con sus relaciones. */
+    const enriched = async (id: string, record: string): Promise<Data> => {
+      const r = await api<{ data: { data: Data }[] }>(page, 'GET', `/api/v1/entities/${id}/${record}?version=active&enriched=true`);
+      expect(r.status, `leer el registro ${record}`).toBe(200);
+      return r.json.data[0].data;
+    };
+    /** Ids relacionados: la API devuelve un objeto si hay uno, una lista si hay varios y nada si no hay. */
+    const relatedIds = (data: Data, relation: string) => [data[relation] ?? []].flat().map((x) => (x as { id: string }).id).sort();
+
+    beforeAll(async () => {
+      cId = await createEntity(C, [TITLE, field('note', 'Note')]);
+      dId = await createEntity(D, [TITLE, field('note', 'Note')]);
+    }, 600_000);
+
+    const CREATED: { ui: string; input: RelationshipInput }[] = [
+      { ui: 'One to One', input: { type: 'one-to-one', localKey: 'uno_id', localName: 'uno', label: 'QA Uno', relatedEntity: D.label, relatedKey: 'id', foreignName: 'uno_inv', foreignLabel: 'QA Uno Inv' } },
+      { ui: 'One to Many', input: { type: 'one-to-many', localKey: 'id', localName: 'hijos', label: 'QA Hijos', relatedEntity: D.label, relatedKey: 'padre_id', foreignName: 'padre', foreignLabel: 'QA Padre' } },
+      { ui: 'Many to Many', input: { type: 'many-to-many', localKey: 'id', localName: 'varios', label: 'QA Varios', relatedEntity: D.label, relatedKey: 'id', foreignName: 'varios_inv', foreignLabel: 'QA Varios Inv' } },
+    ];
+
+    it.each(CREATED)('STX-09 – crear una relación $input.type desde Studio la guarda en las dos entidades y permite vincular registros', async ({ ui, input }) => {
+      const before = await apiRelations(cId);
+      const panel = await openPanel(cId);
+      const dialog = await panel.openAddRelation();
+      await dialog.fill(input);
+      expect(await dialog.values()).toEqual(input);
+      await dialog.continue();
+      expect(await apiRelations(cId), 'nada se guarda antes de Save').toEqual(before);
+      const body = await savePanel(panel, cId);
+      expect(body.relationships?.map((r) => [r.operation, r.data.relationshipType, r.data.localName])).toEqual([['add', input.type, input.localName]]);
+
+      const expected = { relationshipType: input.type, lEntity: cId, rEntity: dId, lKey: input.localKey, rKey: input.relatedKey, localName: input.localName, foreignName: input.foreignName };
+      for (const id of [cId, dId]) {
+        const all = await apiRelations(id);
+        expect(all, 'una relación más').toHaveLength(before.length + 1);
+        expect(all.find((r) => r.localName === input.localName), `en ${id === cId ? 'C' : 'D'}`).toMatchObject(expected);
+      }
+      await openPanel(cId);
+      expect(await panelRelations(), 'persiste en Studio').toContainEqual([input.localName, input.label, ui, D.label]);
+
+      // La relación funciona: un vínculo se lee desde los dos lados.
+      const [c, d] = [await addTitled(cId, `${input.localName}_c`), await addTitled(dId, `${input.localName}_d`)];
+      if (input.type === 'one-to-many') {
+        // El hijo guarda la clave. El padre se comprueba con el filtro, porque su lectura no trae los hijos (STX-09b).
+        await link(dId, d, input.foreignName, [c]);
+        expect(relatedIds(await enriched(dId, d), input.foreignName), 'el hijo apunta al padre').toEqual([c]);
+        const filter = `limit=10&page=1&key=${input.foreignName}&operator=eq&value=${c}&condition=AND&open_parens=0&close_parens=0`;
+        const children = await api<{ data: { id: string }[] }>(page, 'GET', `/api/v1/entities/${dId}?version=active&${filter}`);
+        expect(children.json.data.map((x) => x.id), 'hijos del padre, por filtro').toEqual([d]);
+        observed.parentChildren = { read: relatedIds(await enriched(cId, c), input.localName), expected: [d] };
+      } else {
+        await link(cId, c, input.localName, [d]);
+        expect([relatedIds(await enriched(cId, c), input.localName), relatedIds(await enriched(dId, d), input.foreignName)]).toEqual([[d], [c]]);
+      }
+    }, 180_000);
+
+    // BUG-18b (tests/APIs/BACKEND_BUGS_REPORT.md; 2026-12-30): con la relación definida como one-to-many, leer el padre con
+    // `enriched=true` no devuelve sus hijos, aunque se vinculen desde el hijo. Cuando se corrija: cambiar `it.fails` por `it`.
+    it.fails('STX-09b – en una relación one-to-many, leer el padre con enriched=true devuelve sus hijos (BUG-18b: hoy no los incluye)', () => {
+      if (observed.parentChildren === undefined) return;
+      expect(observed.parentChildren.read).toEqual(observed.parentChildren.expected);
+    });
+
+    it('STX-10 – borrar una relación la quita del esquema y de la UI, y los registros de los dos lados siguen intactos', async () => {
+      const definition = (type: string, lKey: string, localName: string, label: string, extra: Data = {}) => ({
+        operation: 'add',
+        data: { relationName: `${cId}.${lKey}_${dId}.id${type === 'many-to-many' ? `_${localName}` : ''}`, relationshipType: type, label, lEntity: cId, lKey, localName, rEntity: dId, rKey: 'id', foreignName: `${localName}_inv`, foreignLabel: `${label} Inv`, ...extra },
+      });
+      const added = await putEntity(cId, {
+        relationships: [
+          definition('many-to-one', 'borrar_id', 'borrar', 'QA Borrar'),
+          definition('many-to-many', 'id', 'conservar', 'QA Conservar', { joinEntity: `qa_e2e_stx_cd_${stamp}`, joinLKey: 'id', joinRKey: 'id' }),
+        ],
+      });
+      expect(added.status, added.json?.message).toBe(200);
+      const [c1, c2, d1] = [await addTitled(cId, 'borrar_c1'), await addTitled(cId, 'borrar_c2'), await addTitled(dId, 'borrar_d1')];
+      for (const [id, record] of [[cId, c1], [cId, c2], [dId, d1]]) {
+        const r = await api(page, 'PATCH', `/api/v1/entities/${id}?version=active&filter%5Bid%5D=${record}`, { note: `nota ${record}` });
+        expect(r.status, 'nota').toBe(200);
+      }
+      for (const c of [c1, c2]) {
+        await link(cId, c, 'borrar', [d1]);
+        await link(cId, c, 'conservar', [d1]);
+      }
+      const both = [c1, c2].sort();
+      const target = await enriched(dId, d1);
+      expect([relatedIds(target, 'borrar_inv'), relatedIds(target, 'conservar_inv')], 'estado inicial').toEqual([both, both]);
+
+      const recordsC = new EntityRecordsPage(page, cId, C.label);
+      await navigate(page, `${recordsC.path}/create`);
+      expect(await recordsC.formLabels(), 'control: el formulario muestra la relación').toContain('QA Borrar');
+
+      const total = async (id: string) => (await api<{ pagination: { recordsTotal: number } }>(page, 'GET', `/api/v1/entities/${id}?version=active&page=1&limit=1`)).json.pagination.recordsTotal;
+      const totals = [await total(cId), await total(dId)];
+      const relations = await apiRelations(cId);
+      const relationName = relations.find((r) => r.localName === 'borrar')!.relationName;
+      const fields = (await entity(cId))!.fields;
+
+      const panel = await openPanel(cId);
+      expect(await panelRelations()).toContainEqual(['borrar', 'QA Borrar', 'Many to One', D.label]);
+      const toggle = `${RELATION_ROWS}.find(r => r.querySelector('[role=cell]').innerText.trim() === 'borrar')?.querySelector('.dropdown-toggle')`;
+      await clickUntil(page, toggle, `document.querySelector('${MENU_ITEM}')`, 'el menú de la relación');
+      await clickElement(page, `[...document.querySelectorAll('${MENU_ITEM}')].find(e => e.innerText.trim() === 'Delete Relation')`, '"Delete Relation"');
+      await waitUntil(page, `!${RELATION_ROWS}.some(r => r.querySelector('[role=cell]').innerText.trim() === 'borrar')`, 5_000);
+      expect(await apiRelations(cId), 'nada se borra antes de Save').toEqual(relations);
+      const body = await savePanel(panel, cId);
+      expect(body.relationships).toEqual([{ operation: 'delete', target: relationName }]);
+
+      // Esquema: solo desaparece esa relación, en las dos entidades.
+      const names = (list: ApiRelation[]) => list.map((r) => r.localName).sort();
+      for (const id of [cId, dId]) expect(names(await apiRelations(id))).toEqual(names(relations).filter((n) => n !== 'borrar'));
+      expect((await entity(cId))!.fields, 'los atributos no cambian').toEqual(fields);
+
+      // UI: Studio, formulario y listado.
+      await openPanel(cId);
+      const shown = (await panelRelations()).map((r) => r[0]);
+      expect(shown).not.toContain('borrar');
+      expect(shown, 'control: la otra relación sigue').toContain('conservar');
+      await navigate(page, `${recordsC.path}/create`);
+      const labels = await recordsC.formLabels();
+      expect(labels).toContain('Note');
+      expect(labels, 'el formulario ya no la muestra').not.toContain('QA Borrar');
+      await recordsC.goto();
+      expect(await recordsC.columns(), 'el listado ya no la muestra').not.toContain('QA Borrar');
+
+      // Datos: mismos registros, con sus valores y el otro vínculo.
+      expect([await total(cId), await total(dId)], 'no se borra ningún registro').toEqual(totals);
+      for (const [id, record, title, other] of [
+        [cId, c1, 'borrar_c1', [d1]],
+        [cId, c2, 'borrar_c2', [d1]],
+        [dId, d1, 'borrar_d1', both],
+      ] as const) {
+        const data = await enriched(id, record);
+        expect(data, title).toMatchObject({ title: `qa_e2e_stx_${title}`, note: `nota ${record}` });
+        expect(relatedIds(data, id === cId ? 'conservar' : 'conservar_inv'), `${title}: el otro vínculo sigue`).toEqual([...other]);
+        expect(data).not.toHaveProperty(id === cId ? 'borrar' : 'borrar_inv');
+      }
+      // Los registros se pueden seguir editando.
+      const edited = await api(page, 'PATCH', `/api/v1/entities/${cId}?version=active&filter%5Bid%5D=${c1}`, { note: 'editada' });
+      expect(edited.status).toBe(200);
+      expect(await readRecord(cId, c1)).toMatchObject({ title: 'qa_e2e_stx_borrar_c1', note: 'editada' });
+    }, 240_000);
   });
 });

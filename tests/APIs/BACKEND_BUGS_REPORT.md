@@ -512,10 +512,11 @@ Detectado en QA Regression el 2026-12-30 al automatizar TR0877 y TR0891. El vín
 
 - **BUG-18a (1:1):** C1 tiene asignado B1 y se asigna B1 a C2. `one_b` de C1 queda en `null`, pero `one_b_id` sigue con el id de B1. Esperado: las dos vacías. El listado y los filtros muestran bien a C2 como único dueño.
 - **BUG-18b (1:M):** al vincular hijos desde el padre (`PATCH` del padre con `children_a: [{ record: { id }, operation: "add" }]`, lo que envía la pestaña), el hijo guarda `rel_a`, pero no `rel_a_id`. Después, `GET /entities/{padre}/{id}?enriched=true` y el listado con `enriched=true` no incluyen a esos hijos. Siguen igual a los 8 s y tras editar el título del hijo.
-- **No ocurre** al vincular desde el hijo ni al crear padre e hijos juntos (`POST /entities/records/tree`): se guardan los dos valores y el padre devuelve sus hijos.
+- **BUG-18b, relación definida como `one-to-many` (2026-12-30):** ocurre también al vincular desde el hijo. El hijo guarda el vínculo y el filtro lo encuentra, pero la lectura del padre con `enriched=true` no trae los hijos.
+- **No ocurre** en una relación definida como `many-to-one` al vincular desde el hijo ni al crear padre e hijos juntos (`POST /entities/records/tree`): se guardan los dos valores y el padre devuelve sus hijos.
 - **Impacto:** la pestaña de la UI muestra los hijos, porque filtra por `rel_a`. Un cliente que lea el padre por API los da por inexistentes. No se ha probado en Reports ni en Workflows.
 - **Posible relación:** STX-07b (`studio-extended.spec.ts`), donde la clave también conserva el id anterior al cambiar una relación de M:1 a 1:1.
-- **En la suite:** TR0891b (18a) y TR0877b (18b) en `tests/entities/entities-relations.spec.ts` (`it.fails`, en nightly).
+- **En la suite:** TR0891b (18a) y TR0877b (18b) en `tests/entities/entities-relations.spec.ts`, y STX-09b (18b) en `tests/studio/studio-extended.spec.ts` (`it.fails`, en nightly).
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 

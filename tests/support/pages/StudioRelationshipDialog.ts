@@ -13,6 +13,8 @@
  *  - Campos del modal (2026-12-18), en orden: Relation type, Reference attribute, Name in the entity, Label, Inline edit
  *    (checkbox), Depends on the relation (`select[name=dependency]`), Related entity, Relation attribute, Name from the
  *    related entity, Label from the related entity y Based on the relation (`select[name=dependencyRelation]`).
+ *  - Las claves cambian según el tipo (2026-12-30): con one-to-many, `lKey` es un select y `rKey` un input; con many-to-many,
+ *    las dos son selects.
  *  - Continue cierra el modal SIN petición: la relación queda pendiente en el formulario de la entidad hasta Save
  *    (`PUT /api/v1/entities/{id}?version=active` `{ relationships: [{ operation: "add", data }] }`).
  */
@@ -26,14 +28,14 @@ export type RelationshipType = 'one-to-one' | 'many-to-one' | 'one-to-many' | 'm
 
 export interface RelationshipInput {
   type: RelationshipType;
-  /** Reference attribute (atributo local que guarda la clave). */
+  /** Reference attribute: atributo nuevo que guarda la clave; con one-to-many y many-to-many, uno existente ("id"). */
   localKey: string;
   /** Name in the entity. */
   localName: string;
   label: string;
   /** Etiqueta de la entidad relacionada, tal como aparece en el TreeSelect. */
   relatedEntity: string;
-  /** Relation attribute de la entidad relacionada (p. ej. "id"). */
+  /** Relation attribute: atributo existente de la entidad relacionada ("id"); con one-to-many, el nuevo que guarda la clave. */
   relatedKey: string;
   foreignName: string;
   foreignLabel: string;
@@ -43,11 +45,11 @@ export const RELATIONSHIP_SEL = {
   root: M,
   title: `${M} .modal-title`,
   type: `${M} select[name="relationshipType"]`,
-  localKey: `${M} input[name="lKey"]`,
+  localKey: `${M} [name="lKey"]`,
   localName: `${M} input[name="localName"]`,
   label: `${M} input[name="label"]`,
   relatedEntity: `${M} .p-treeselect`,
-  relatedKey: `${M} select[name="rKey"]`,
+  relatedKey: `${M} [name="rKey"]`,
   foreignName: `${M} input[name="foreignName"]`,
   foreignLabel: `${M} input[name="foreignLabel"]`,
 } as const;
@@ -83,15 +85,23 @@ export class StudioRelationshipDialog {
   async fill(r: RelationshipInput): Promise<void> {
     await selectByValue(this.page, RELATIONSHIP_SEL.type, r.type);
     await this.page.wait(300);
-    await this.page.find(RELATIONSHIP_SEL.localKey).fill(r.localKey);
+    await this.setKey(RELATIONSHIP_SEL.localKey, r.localKey);
     await this.page.find(RELATIONSHIP_SEL.localName).fill(r.localName);
     await this.page.find(RELATIONSHIP_SEL.label).fill(r.label);
     await new TreeSelect(this.page, RELATIONSHIP_SEL.relatedEntity, { dismissTarget: RELATIONSHIP_SEL.title }).select(r.relatedEntity);
-    // El select de la clave remota se rellena al elegir la entidad.
-    await waitUntil(this.page, `[...(document.querySelector('${RELATIONSHIP_SEL.relatedKey}')?.options ?? [])].some(o => o.value === ${JSON.stringify(r.relatedKey)})`, 10_000);
-    await selectByValue(this.page, RELATIONSHIP_SEL.relatedKey, r.relatedKey);
+    await this.setKey(RELATIONSHIP_SEL.relatedKey, r.relatedKey);
     await this.page.find(RELATIONSHIP_SEL.foreignName).fill(r.foreignName);
     await this.page.find(RELATIONSHIP_SEL.foreignLabel).fill(r.foreignLabel);
+  }
+
+  /** Rellena una clave: según el tipo de relación es un input o un select (el remoto se rellena al elegir la entidad). */
+  private async setKey(selector: string, value: string): Promise<void> {
+    if (await this.page.evaluate<boolean>(`document.querySelector('${selector}')?.tagName === 'INPUT'`)) {
+      await this.page.find(selector).fill(value);
+      return;
+    }
+    await waitUntil(this.page, `[...(document.querySelector('${selector}')?.options ?? [])].some(o => o.value === ${JSON.stringify(value)})`, 10_000);
+    await selectByValue(this.page, selector, value);
   }
 
   /** Valores actuales del formulario (para verificar antes de continuar). */

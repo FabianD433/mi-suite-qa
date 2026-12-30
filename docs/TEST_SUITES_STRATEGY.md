@@ -15,7 +15,7 @@
 | Dato | Valor |
 |---|---|
 | CSV de regresión | 402 casos manuales: 353 `critical`, 42 `high`, 7 `medium`. La prioridad de QA Touch no sirve para seleccionar, así que esta estrategia usa su propio criterio (§2). |
-| Suite actual | 398 tests (138 de API y 260 de E2E) en 23 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
+| Suite actual | 403 tests (138 de API y 265 de E2E) en 23 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
 | Huecos críticos | Archivos, filtros guardados y la mayor parte de los nodos de Workflows. Reports, revisiones y Workflows ya tienen tests de API; las relaciones entre registros, de UI y API en nightly. |
 | Limitaciones | `reports.spec.ts` solo tiene fixture para `qaregression` y se omite en QA2 y QA3. `studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true` en qaregression. Todo el E2E corre en serie porque usa una sola cuenta compartida. |
 
@@ -224,7 +224,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1440 | Studio | @studio-schema | Crear una entidad interna | Existe: `studio.spec` (con gate) | 40 s |
 | TR1441/1197 | Studio | @studio-schema | Atributos de todos los tipos | Existe (con gate) | 30 s |
 | TR1447 | Studio | @studio-schema @relations | Relación M:1 que persiste en ambas entidades | Existe (con gate) | 40 s |
-| TR1448 | Studio | @core @studio-schema | Relación M:M | **Falta** | 40 s |
+| TR1448 | Studio | @studio-schema | Relación M:M | Existe: `studio-extended.spec` (STX-09, con gate; también 1:1 y 1:M, con un `it.fails`) | 40 s |
 | SR-STU-01 | Studio | @core @relations | Self-relation (father/mother en la misma entidad) | **Falta** | 40 s |
 | TR1199 | Studio | @studio-schema | Cambiar el tipo de relación limpia las relaciones viejas sin corromper registros | Existe: `studio-extended.spec` (STX-07, con gate; un `it.fails`) | 45 s |
 | TR0988 | Studio | @studio-schema | Bloquea el borrado de una entidad que tiene registros | Existe: `studio-extended.spec` (STX-08, con gate; un `it.fails`) | 20 s |
@@ -337,7 +337,7 @@ De los casos de Workflows previstos en `@core` (§4.3), TR1182, TR1348 y TR1518 
 
 ### Fase 8: Studio ampliado (2026-12-28)
 
-Archivo: `tests/studio/studio-extended.spec.ts`. STX-01 a STX-08 (12 tests, 4 `it.fails`), solo con `@studio-schema`.
+Archivo: `tests/studio/studio-extended.spec.ts`. STX-01 a STX-08 (12 tests, 4 `it.fails`), solo con `@studio-schema`. En la Fase 10 se sumaron STX-09 (crear relaciones 1:1, 1:M y M:M) y STX-10 (borrar una relación sin perder registros): 17 tests, 5 `it.fails`.
 
 ### Fase 9: Reports ampliado (2026-12-28)
 
@@ -481,7 +481,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 
 ### Conteo por tag (tests de Vitest existentes, 2026-12-30)
 
-**Total: 398 tests** en 23 archivos (138 de API y 260 de E2E), con 35 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 403 tests** en 23 archivos (138 de API y 265 de E2E), con 36 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
@@ -492,12 +492,12 @@ npm run test:core -- --exclude "tests/APIs/**"
 | `@reports` (solo nightly) | 9 | 0 | 9 | 1 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 74 | 43 | 31 | 8 |
-| `@studio-schema` | 45 | 7 | 38 | 13 |
+| `@studio-schema` | 50 | 7 | 43 | 14 |
 | Sin tag (solo nightly) | 79 | 4 | 75 | 4 |
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** sus 138 tests de E2E son ~53 % del E2E actual (260). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 138 tests de E2E son ~52 % del E2E actual (265). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 
