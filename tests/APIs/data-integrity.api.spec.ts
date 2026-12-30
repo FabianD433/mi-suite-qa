@@ -76,6 +76,8 @@ async function call<T = any>(method: string, path: string, body?: unknown, opts:
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(CREATE_TIMEOUT),
+  }).catch((e: Error) => {
+    throw new Error(`${method} ${path}: ${e.message}`, { cause: e });
   });
   const text = await res.text();
   let json: any = null;
@@ -86,6 +88,13 @@ async function call<T = any>(method: string, path: string, body?: unknown, opts:
   }
   return { status: res.status, json, text };
 }
+
+/** Resultado de un borrado en una línea; no lanza, para seguir con el resto de la limpieza. */
+const outcome = (request: Promise<Res>): Promise<string> =>
+  request.then(
+    (r) => `${r.status} ${r.json?.message ?? r.text.slice(0, 80)}`,
+    (e: Error) => e.message,
+  );
 
 const first = (r: Res) => [r.json?.data].flat()[0];
 
@@ -118,7 +127,8 @@ const deleteEntities = (ids: string[]) => call('DELETE', `/entities/?${ACTIVE}&e
 
 /**
  * Borra las entidades temporales cuyo nombre cumpla `mine`, con sus registros, y recupera los objetos huérfanos que deja
- * BUG-15 (recrear la entidad con el mismo nombre y borrarla elimina la tabla y el objeto). Devuelve lo que no pudo borrar.
+ * BUG-15 (recrear la entidad con el mismo nombre y borrarla elimina la tabla y el objeto). Devuelve lo que no
+ * pudo borrar, con el id y la respuesta del DELETE.
  */
 async function purge(mine: (name: string) => boolean): Promise<string[]> {
   const temp = (name: string) => TEMP_ENTITY.test(name) && mine(name);
@@ -130,24 +140,31 @@ async function purge(mine: (name: string) => boolean): Promise<string[]> {
   // Agrupadas por nombre: si la víctima de BUG-15 ya tomó el de la otra entidad, comparten tabla y solo se pueden borrar
   // juntas (responde 500, pero las borra). Por separado, la segunda queda sin tabla y la API ya no la puede borrar.
   const entities = await left();
+  const attempts = new Map<string, string>();
   for (const name of new Set(entities.map((e) => e.objectName))) {
     const group = entities.filter((e) => e.objectName === name);
     const [{ id }] = group;
     const list = await call('GET', `/entities/${id}?${ACTIVE}&limit=100&page=1`, undefined, { domain: domainId });
     for (const r of list.json?.data ?? []) await call('DELETE', `/entities/${id}/${r.id}?${ACTIVE}`, undefined, { domain: domainId });
-    await deleteEntities(group.map((e) => e.id));
+    attempts.set(name, await outcome(deleteEntities(group.map((e) => e.id))));
   }
-  for (const name of await orphans()) await deleteEntities([(await createEntity(name)).id]);
-  return [...(await left()).map((e) => `entidad ${e.objectName}`), ...(await orphans()).map((o) => `objeto ${o}`)];
+  for (const name of await orphans()) attempts.set(name, await outcome(createEntity(name).then((e) => deleteEntities([e.id]))));
+  const why = (name: string) => `DELETE → ${attempts.get(name) ?? 'sin intentar'}`;
+  return [
+    ...(await left()).map((e) => `entidad ${e.objectName} (${e.id}; ${why(e.objectName)})`),
+    ...(await orphans()).map((o) => `objeto de permisos ${o} (${why(o)})`),
+  ];
 }
 
 // ── Roles y permisos ────────────────────────────────────────────────────────────
 
-const roles = new Set<string>();
+/** Roles por borrar: id → nombre. */
+const roles = new Map<string, string>();
 
 async function createRole(label: string): Promise<string> {
-  const r = await ok('crear rol', call('POST', '/roles/', { item: `${ROLE_PREFIX}${stamp}_${label}`, description: 'Temporal de la suite QA', dashboardCustomQuery: '' }));
-  roles.add(first(r).id);
+  const item = `${ROLE_PREFIX}${stamp}_${label}`;
+  const r = await ok('crear rol', call('POST', '/roles/', { item, description: 'Temporal de la suite QA', dashboardCustomQuery: '' }));
+  roles.set(first(r).id, item);
   return first(r).id;
 }
 
@@ -197,15 +214,17 @@ const setDomainActive = (active: boolean) => ok(`dominio active=${active}`, call
 describe.skipIf(activeTargetEnv() !== 'qaregression')('Integridad de datos y permisos', () => {
   let userId = '';
   const errors: string[] = [];
-  const attempt = async (what: string, fn: () => Promise<unknown>) => fn().catch((e: Error) => errors.push(`${what}: ${e.message}`));
+  const attempt = async (what: string, fn: () => Promise<unknown>) => fn().catch((e: Error) => errors.push(`${what}: ${e.message.replace(/\s+/g, ' ')}`));
+  /** En una sola línea: el reporter de CI solo conserva la primera del mensaje. */
   const failIfDirty = () => {
-    if (errors.length) throw new Error(`Limpieza incompleta:\n${errors.splice(0).join('\n')}`);
+    if (errors.length) throw new Error(`Limpieza incompleta: ${errors.splice(0).join(' · ')}`);
   };
   const dropRoles = async () => {
-    for (const id of roles) {
-      await attempt(`rol ${id}`, async () => {
-        await call('DELETE', `/roles/${id}`);
-        expect((await call('GET', `/roles/${id}`)).status).toBe(404);
+    for (const [id, item] of roles) {
+      await attempt(`rol ${item} (${id})`, async () => {
+        const deleted = await outcome(call('DELETE', `/roles/${id}`));
+        const { status } = await call('GET', `/roles/${id}`);
+        if (status !== 404) throw new Error(`sigue existiendo (GET ${status}; DELETE → ${deleted})`);
         roles.delete(id);
       });
     }
@@ -234,9 +253,14 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Integridad de datos y per
 
   afterAll(async () => {
     if (!token) return;
-    if (userId) await attempt('usuario', async () => expect((await deleteOrInactivateUser(userId, { token })).outcome).not.toBe('failed'));
+    if (userId) {
+      await attempt(`usuario ${userId}`, async () => {
+        const r = await deleteOrInactivateUser(userId, { token });
+        if (r.outcome === 'failed') throw new Error(`ni borrado ni inactivado (${r.detail})`);
+      });
+    }
     await dropRoles();
-    await attempt('dominio', async () => {
+    await attempt(`dominio ${DOMAIN_NAME}`, async () => {
       if (domainId) await setDomainActive(false);
     });
     failIfDirty();
@@ -261,7 +285,8 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Integridad de datos y per
       if (!domainId) return;
       await attempt('registros', async () => {
         await setDomainActive(true);
-        expect(await purgeRecords()).toEqual([]);
+        const left = await purgeRecords();
+        if (left.length) throw new Error(`quedan en ${DOMAIN_NAME}: ${left.join(', ')}`);
       });
       failIfDirty();
     });
@@ -348,7 +373,10 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Integridad de datos y per
 
     afterAll(async () => {
       await dropRoles();
-      await attempt('entidades', async () => expect(await purge((name) => name.startsWith(`${ENTITY_PREFIX}${stamp}_`))).toEqual([]));
+      await attempt('entidades', async () => {
+        const left = await purge((name) => name.startsWith(`${ENTITY_PREFIX}${stamp}_`));
+        if (left.length) throw new Error(`sin borrar: ${left.join(', ')}`);
+      });
       if (anonymousBefore) {
         await attempt('Anonymous', async () => {
           if ((await roleDomains(anonymousId)).includes(domainId)) await ok('quitar dominio', call('DELETE', `/roles/${anonymousId}/domains/${domainId}`));

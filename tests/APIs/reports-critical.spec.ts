@@ -84,6 +84,8 @@ async function call<T = any>(session: Partial<Session>, method: string, path: st
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(60_000),
+  }).catch((e: Error) => {
+    throw new Error(`${method} ${path}: ${e.message}`, { cause: e });
   });
   const text = await res.text();
   let json: any;
