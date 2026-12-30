@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay nueve hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos) y BUG-17 (el nodo Role Manager expone SQL). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
+Además hay diez hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos), BUG-17 (el nodo Role Manager expone SQL) y BUG-18 (la clave guardada de una relación no coincide con el vínculo). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -505,6 +505,17 @@ Failed to update roles: insert into "dasec"."user_role" ("active", "edate", "rol
 
 - **Esperado (TR1518):** `User or Role not found`. Con un rol inexistente el mensaje es `Not Found Error for entity: {"id":"…"}`, sin SQL.
 - **En la suite:** TR1518 en `tests/workflows/workflows-extended.spec.ts` (`it.fails`, en cada push).
+
+### BUG-18 — La clave guardada de una relación (`<relación>_id`) no coincide con el vínculo (Media)
+
+Detectado en QA Regression el 2026-12-30 al automatizar TR0877 y TR0891. El vínculo se guarda bien, pero el registro lleva además una clave (`one_b_id`, `rel_a_id`) que no se actualiza cuando el cambio llega desde otro registro.
+
+- **BUG-18a (1:1):** C1 tiene asignado B1 y se asigna B1 a C2. `one_b` de C1 queda en `null`, pero `one_b_id` sigue con el id de B1. Esperado: las dos vacías. El listado y los filtros muestran bien a C2 como único dueño.
+- **BUG-18b (1:M):** al vincular hijos desde el padre (`PATCH` del padre con `children_a: [{ record: { id }, operation: "add" }]`, lo que envía la pestaña), el hijo guarda `rel_a`, pero no `rel_a_id`. Después, `GET /entities/{padre}/{id}?enriched=true` y el listado con `enriched=true` no incluyen a esos hijos. Siguen igual a los 8 s y tras editar el título del hijo.
+- **No ocurre** al vincular desde el hijo ni al crear padre e hijos juntos (`POST /entities/records/tree`): se guardan los dos valores y el padre devuelve sus hijos.
+- **Impacto:** la pestaña de la UI muestra los hijos, porque filtra por `rel_a`. Un cliente que lea el padre por API los da por inexistentes. No se ha probado en Reports ni en Workflows.
+- **Posible relación:** STX-07b (`studio-extended.spec.ts`), donde la clave también conserva el id anterior al cambiar una relación de M:1 a 1:1.
+- **En la suite:** TR0891b (18a) y TR0877b (18b) en `tests/entities/entities-relations.spec.ts` (`it.fails`, en nightly).
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 

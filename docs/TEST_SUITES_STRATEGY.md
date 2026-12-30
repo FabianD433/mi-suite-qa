@@ -5,7 +5,7 @@
 | **Fuente de casos** | `Exploratory/Inputs/Regression_Test_-_DatAscend_V_1_6_0_15-12-26-21-12-52.csv` (Test Run manual de QA Touch, 402 casos) |
 | **Suite** | `tests/` (Vitest + Vibium para E2E, `tests/APIs/` para API) |
 | **Hallazgos considerados** | SR-BUG-02/03/04/11 (exploratorio de self-relations en QA2), TR1264 (Failed en el run manual), TC1600 (estabilizado en `0e4a3ec`) |
-| **Fecha** | 2026-12-21. Última actualización: 2026-12-29 (tras la Fase 9 y los bloques P0, P2 y P4 de la Fase 10) |
+| **Fecha** | 2026-12-21. Última actualización: 2026-12-30 (bloque P1 de la Fase 10) |
 | **Estado** | Tags y scripts aplicados; Fases 5 a 9 cerradas; Fase 10 en curso. En las tablas, **Falta** indica un test que todavía no existe. Cobertura del Test Run por caso: `Exploratory/Reports/Cobertura_Regression_v1_6_0.md` |
 
 ---
@@ -15,8 +15,8 @@
 | Dato | Valor |
 |---|---|
 | CSV de regresión | 402 casos manuales: 353 `critical`, 42 `high`, 7 `medium`. La prioridad de QA Touch no sirve para seleccionar, así que esta estrategia usa su propio criterio (§2). |
-| Suite actual | 381 tests (138 de API y 243 de E2E) en 22 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
-| Huecos críticos | Relaciones entre registros (1:1, 1:M y M:M), archivos, filtros guardados y la mayor parte de los nodos de Workflows. Reports, revisiones y Workflows ya tienen tests de API. |
+| Suite actual | 398 tests (138 de API y 260 de E2E) en 23 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
+| Huecos críticos | Archivos, filtros guardados y la mayor parte de los nodos de Workflows. Reports, revisiones y Workflows ya tienen tests de API; las relaciones entre registros, de UI y API en nightly. |
 | Limitaciones | `reports.spec.ts` solo tiene fixture para `qaregression` y se omite en QA2 y QA3. `studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true` en qaregression. Todo el E2E corre en serie porque usa una sola cuenta compartida. |
 
 ### Renombre de los bugs exploratorios: `SR-BUG-*`
@@ -204,14 +204,14 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1195 | Entities | @core | Editar un registro con PATCH | Existe: `entities.spec` | 20 s |
 | TR0869 | Entities | @core | Borrar un registro con confirmación y un solo DELETE | Existe | 20 s |
 | TR0839 | Entities | nightly (candidato a @core) | Bloquea guardar si faltan campos requeridos | Existe sin tag: `entities-extended.spec` (Fase 6). Se evalúa en nightly antes de subirlo a `@core` | 15 s |
-| TR0847 | Entities | @core @relations | Alta con varios campos de relación | **Falta** | 30 s |
-| TR0848 | Entities | @core @relations | Modificar las relaciones de un registro existente | **Falta** | 30 s |
-| TR0941/0942 | Entities | @core @relations | M:M: asociar uno o varios registros | **Falta** | 30 s |
-| TR0944/0945 | Entities | @core @relations | M:M: desvincular y que se refleje en ambos lados | **Falta** | 30 s |
-| TR0891 | Entities | @core @relations | 1:1: asignar y reasignar sin que queden dos dueños | **Falta** | 30 s |
-| TR0877 | Entities | @core @relations | 1:M: agregar hijos desde el padre | **Falta** | 30 s |
-| TR0896/0901 | Entities | @core @relations | M:M sin recursión infinita al crear o editar | **Falta** | 30 s |
-| TR1470 | Entities | @core @relations | Integridad transaccional: los hijos temporales se descartan si se cancela | **Falta** | 40 s |
+| TR0847 | Entities | @studio-schema (candidato a @core) | Alta con varios campos de relación | Existe en nightly: `entities-relations.spec` (Fase 10) | 30 s |
+| TR0848 | Entities | @studio-schema (candidato a @core) | Modificar las relaciones de un registro existente | Existe en nightly: `entities-relations.spec` (Fase 10) | 30 s |
+| TR0941/0942 | Entities | @studio-schema (candidato a @core) | M:M: asociar uno o varios registros | Existe en nightly: `entities-relations.spec` (Fase 10) | 30 s |
+| TR0944/0945 | Entities | @studio-schema (candidato a @core) | M:M: desvincular y que se refleje en ambos lados | Existe en nightly: `entities-relations.spec` (Fase 10) | 30 s |
+| TR0891 | Entities | @studio-schema (candidato a @core) | 1:1: asignar y reasignar sin que queden dos dueños | Existe en nightly: `entities-relations.spec` (Fase 10) y 1 `it.fails` (BUG-18a) | 30 s |
+| TR0877 | Entities | @studio-schema (candidato a @core) | 1:M: agregar hijos desde el padre | Existe en nightly: `entities-relations.spec` (Fase 10) y 1 `it.fails` (BUG-18b) | 30 s |
+| TR0896/0901 | Entities | @studio-schema (candidato a @core) | M:M sin recursión infinita al crear o editar | Existe en nightly: `entities-relations.spec` (Fase 10) y 1 `it.fails` | 30 s |
+| TR1470 | Entities | @studio-schema (candidato a @core) | Integridad transaccional: los hijos temporales se descartan si se cancela | Existe en nightly: `entities-relations.spec` (Fase 10) y 1 `it.fails` | 40 s |
 | SR-BUG-03 (UI) | Entities | — | El historial etiqueta ambos lados de una self-relation | **Excluido**: comportamiento general (§0) | — |
 | SR-BUG-04 | Entities | @core @relations | Quitar de la pestaña una relación a un registro borrado: hoy hace un GET que da 404 y nunca envía el PUT (`it.fails`) | **Falta** | 40 s |
 | TR1404 | Entities | @core | El drawer de revisiones muestra el detalle y el estado completo | **Falta** | 25 s |
@@ -363,7 +363,20 @@ Bloques P0, P2 y P4. BUG-15, BUG-16 y TR1355 corren en nightly; el resto, en cad
 
 **Limpieza (P4):** se quitaron los `skip` obsoletos TC1450, TC1451 y TC1454, el 404 de login duplicado en `login.spec`, y el 401 tras logout de `dashboard.spec`, que queda en un único test de `critical-endpoints`. `studio.spec` ya no lleva `@core`, porque en el push siempre se omitía.
 
-Pendiente de la fase: P1 (relaciones entre registros) y P3 (TR1159, TR1264, TR1414, TR1415, TR1587 y TR1590).
+**Relaciones entre registros (P1, 2026-12-30):** `tests/entities/entities-relations.spec.ts`, 17 tests (5 `it.fails`), solo con `@studio-schema`: no está en `@core` ni en `@relations`. Cada caso hace el flujo en la UI y comprueba por API los dos lados de la relación. Usa tres entidades temporales `qa_e2e_rr_*`, que borra al terminar.
+
+| ID | Qué valida | Estado |
+|---|---|---|
+| TR0847, TR0848, TR0849 | Alta, edición y alta vacía con dos relaciones M:1 | Existe |
+| TR0877 | 1:M: agregar dos hijos existentes desde el padre | Existe y 1 `it.fails` (BUG-18b) |
+| TR0891 | 1:1: asignar y reasignar | Existe y 1 `it.fails` (BUG-18a) |
+| TR0941 / TR0943, TR0942 | M:M: asociar uno o varios registros y verlos desde los dos lados | Existe y 1 `it.fails` (el listado no tiene columna M:M; por confirmar con producto) |
+| TR0944 / TR0945 | M:M: desvincular se refleja en los dos lados | Existe |
+| TR0896 | Al editar no se puede reabrir el registro de origen | Existe y 1 `it.fails` ("Edit" no se ve deshabilitado) |
+| TR0901 | Al crear no se puede iniciar otra alta de la entidad de origen | Existe |
+| TR1470 | Los hijos temporales se descartan al cancelar o salir; con un hijo inválido no queda nada | Existe (UI y API) y 1 `it.fails` (el caso pide guardado parcial y la OpenAPI documenta que se revierte todo; por confirmar con producto) |
+
+Pendiente de la fase: P3 (TR1159, TR1264, TR1414, TR1415, TR1587 y TR1590).
 
 ---
 
@@ -387,6 +400,7 @@ Pendiente de la fase: P1 (relaciones entre registros) y P3 (TR1159, TR1264, TR14
 | `domains/domains.spec.ts` | `Settings › Domains` | `@core` |
 | `entities/entities.spec.ts` | Bloque completo | `@core`; además `@smoke` en TR0857 y `@security` en TR0872 |
 | `entities/entities-extended.spec.ts` | Bloque completo (Fase 6, 2026-12-22) | nightly |
+| `entities/entities-relations.spec.ts` | Bloque completo (con gate, Fase 10, 2026-12-30) | `@studio-schema` (nightly) |
 | `workflows/workflows-extended.spec.ts` | WF-API-01, 02 y 03 (2026-12-28) y TR1182, TR1348 y TR1518 (2026-12-29), en cada `it` | `@core`; además `@security` en TR1348 y TR1518 |
 | | El resto de los 2 bloques (Fase 7, 2026-12-22) | nightly |
 | `categories/categories.spec.ts` | Los 2 bloques | `@core`; además `@security` en TR1102 |
@@ -465,9 +479,9 @@ npm run test:core -- --exclude "tests/APIs/**"
 - Para recrearlo: `DATASCEND_ALLOW_SCHEMA_CHANGES=true node Exploratory/reports-fixture/setup.mjs`. Sin esa variable, el script se detiene antes de cambiar el esquema.
 - `reports-critical.spec.ts` no usa el usuario OwnOnly, sino usuarios temporales con el rol del fixture. Así corre en CI sin secretos nuevos.
 
-### Conteo por tag (tests de Vitest existentes, 2026-12-29)
+### Conteo por tag (tests de Vitest existentes, 2026-12-30)
 
-**Total: 381 tests** en 22 archivos (138 de API y 243 de E2E), con 30 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 398 tests** en 23 archivos (138 de API y 260 de E2E), con 35 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
@@ -478,12 +492,12 @@ npm run test:core -- --exclude "tests/APIs/**"
 | `@reports` (solo nightly) | 9 | 0 | 9 | 1 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 74 | 43 | 31 | 8 |
-| `@studio-schema` | 28 | 7 | 21 | 8 |
+| `@studio-schema` | 45 | 7 | 38 | 13 |
 | Sin tag (solo nightly) | 79 | 4 | 75 | 4 |
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** sus 138 tests de E2E son ~57 % del E2E actual (243). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 138 tests de E2E son ~53 % del E2E actual (260). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 

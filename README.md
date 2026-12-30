@@ -70,7 +70,7 @@ npx vitest run --exclude "tests/APIs/**" --no-file-parallelism
 > ⚠️ **Advertencia operativa:** Evita ejecutar la suite E2E en local mientras haya un workflow activo corriendo en GitHub Actions, ya que ambos comparten la misma cuenta administrativa en `qaregression.datascend.net` y pueden pisar preferencias de idioma, tema o datos de prueba en curso.
 
 ### 🎯 Suites por tag y qué corre en cada push a `main`
-La suite tiene **381** tests. Conteos al 2026-12-29 (detalle en `docs/TEST_SUITES_STRATEGY.md`, §6):
+La suite tiene **398** tests. Conteos al 2026-12-30 (detalle en `docs/TEST_SUITES_STRATEGY.md`, §6):
 
 | Selección | Tests | `it.fails` |
 |---|---:|---:|
@@ -78,7 +78,7 @@ La suite tiene **381** tests. Conteos al 2026-12-29 (detalle en `docs/TEST_SUITE
 | `@core`, incluye `@smoke` (`npm run test:core`) | 146 | 3 |
 | `@api-critical` (`npm run test:api-critical`) | 98 | 9 |
 | **Push a `main`** (98 de API + 138 de E2E) | **236** | 12 |
-| Nightly, todo (`npm run test:nightly`) | 381 | 30 |
+| Nightly, todo (`npm run test:nightly`) | 398 | 35 |
 
 `npm run test:core` por sí solo **no** equivale a un push: en CI, la parte de API usa `@api-critical`. Para reproducir en local la misma selección:
 ```bash
@@ -89,6 +89,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 * `studio.spec.ts` (9 tests) solo lleva `@studio-schema`: necesita `DATASCEND_ALLOW_SCHEMA_CHANGES=true`. En CI corre en `nightly`.
 * `data-integrity.api.spec.ts` (10 tests): 3 llevan `@api-critical` y corren en el push; los otros 7 (4 de ellos `it.fails`) crean entidades temporales, llevan `@studio-schema` y solo corren en `nightly`.
 * `studio-extended.spec.ts` (12 tests, 4 de ellos `it.fails`) solo lleva `@studio-schema`: no está en `@core` ni en el push. Corre en `nightly` y necesita la misma variable.
+* `entities-relations.spec.ts` (17 tests, 5 de ellos `it.fails`) solo lleva `@studio-schema`: crea entidades temporales, corre en `nightly` y necesita la misma variable.
 * `reports-critical.spec.ts` (25 tests) no corre en el push: solo lleva `@reports-critical`. En CI corre en `nightly` y en el modo manual `reports-critical`.
 * `reports-extended.spec.ts` (9 tests, 1 de ellos `it.fails`) solo lleva `@reports`: no está en `@core` ni en el push. Corre en `nightly`.
 
