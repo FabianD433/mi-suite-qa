@@ -52,6 +52,58 @@ DATASCEND_PASSWORD=tu_contraseña
 
 ---
 
+## 📊 Current Automation Coverage
+
+**410 tests** (138 de API y 272 de E2E) en 24 archivos, de los cuales **36 son `it.fails`** (defectos conocidos o pendientes de confirmar), al 2026-12-30. Mapeo detallado por TR: [`docs/TEST_SUITES_STRATEGY.md`](docs/TEST_SUITES_STRATEGY.md).
+
+### Suite Overview
+
+| Suite | Trigger | Schema Changes | What's Included |
+|---|---|---|---|
+| **Light** (`@core` + `@api-critical`) | Cada push a `main` (salvo si solo cambian `.md`) o manual (`core`) | No | **236 tests**, 12 `it.fails`: 98 de API (`@api-critical`) y 138 de E2E (`@core`, incluye `@smoke`) |
+| **Nightly** (`@studio-schema` + suite completa) | Diario a las 02:00 (Costa Rica) o manual (`nightly`) | Sí: crea y borra entidades temporales, solo en qaregression | **410 tests**, 36 `it.fails`: todo lo de Light, 57 de `@studio-schema` y el resto de la regresión (Reports ampliado, casos sin tag) |
+
+Un `it.fails` pasa mientras el defecto exista y falla cuando se corrige. El total incluye 7 tests que se omiten si falta su requisito (p. ej. las credenciales de User B) o que están como `todo`.
+
+### Coverage by Module
+
+🌙 = solo Nightly · ◐ = una parte corre en Light y el resto en Nightly · sin marca = todo corre en Light
+
+* **Acceso y sesión:** login, logout y rutas protegidas. `login.spec.ts`, `dashboard.spec.ts` ◐
+* **Usuarios y perfil:** ciclo de vida del usuario, inactivación, borrado con reasignación, avatar y preferencias de notificación. `users.spec.ts` ◐, `profile.spec.ts`
+* **Roles, dominios y categorías:** permisos, asignaciones y menú lateral según el rol. `roles.spec.ts` ◐, `role-assignments.spec.ts` ◐, `domains.spec.ts`, `categories.spec.ts`
+* **Preferencias:** idioma, zona horaria y dark mode. `settings.spec.ts` ◐
+* **Notificaciones:** campana, drawer, lectura, borrado y push. `notifications.spec.ts` ◐
+* **Entities**
+  * Alta, edición y borrado de registros: `entities.spec.ts`
+  * Paginación, orden, filtros y campos requeridos: `entities-extended.spec.ts` 🌙
+  * Relaciones 1:1, 1:M, M:1 y M:M entre registros: `entities-relations.spec.ts` 🌙 (**BUG-18**)
+  * Cambio de owner, menciones, filtros guardados y archivos: `entities-user-flows.spec.ts` 🌙
+* **Studio**
+  * Entidad de principio a fin (atributos, traducciones, permisos y borrado): `studio.spec.ts` 🌙
+  * Validaciones, layouts y crear, cambiar o borrar relaciones: `studio-extended.spec.ts` 🌙 (**BUG-18**)
+* **Reports**
+  * Crear, ejecutar, editar y borrar reportes con variables y los 6 tipos de sección: `reports.spec.ts`
+  * Motor por API (joins, operadores, agregaciones, permisos y CSV): `reports-critical.spec.ts` 🌙 (también manual, `reports-critical`)
+  * Duplicado, orden, fechas dinámicas y Home Report: `reports-extended.spec.ts` 🌙
+* **Workflows:** ciclo de vida, disparadores, "Run As User", Role Manager y editor. `workflows-extended.spec.ts` ◐ (**BUG-17**)
+* **API: contratos, seguridad e integridad**
+  * Autenticación, validación y CRUD de endpoints críticos: `critical-endpoints.api.spec.ts`
+  * Contratos y aislamiento entre dominios: `tenant-isolation-contracts.api.spec.ts`
+  * Mínimo privilegio, límites de página y latencia: `security-rbac-latency.api.spec.ts` ◐
+  * Revisiones, dominios inactivos, roles en uso y acceso Anonymous: `data-integrity.api.spec.ts` ◐ (**BUG-15**, **BUG-16**)
+
+**Bugs clave con `it.fails`** (detalle en [`BACKEND_BUGS_REPORT.md`](tests/APIs/BACKEND_BUGS_REPORT.md)):
+
+| Bug | Qué ocurre | `it.fails` | Corre en |
+|---|---|---:|---|
+| BUG-15 | `PUT /entities/{id}` puede sobrescribir otra entidad | 2 | Nightly |
+| BUG-16 | `active: false` en un rol desactiva el permiso en todos | 2 | Nightly |
+| BUG-17 | El nodo Role Manager expone SQL en el error | 1 | Light y Nightly |
+| BUG-18 | La clave o la lectura de una relación no coincide con el vínculo guardado | 3 | Nightly |
+
+---
+
 ## 🧪 Ejecución de Pruebas
 
 ### 🔌 Suite de APIs (Contratos, Seguridad y Manejo de Errores)
@@ -69,30 +121,23 @@ npx vitest run --exclude "tests/APIs/**" --no-file-parallelism
 
 > ⚠️ **Advertencia operativa:** Evita ejecutar la suite E2E en local mientras haya un workflow activo corriendo en GitHub Actions, ya que ambos comparten la misma cuenta administrativa en `qaregression.datascend.net` y pueden pisar preferencias de idioma, tema o datos de prueba en curso.
 
-### 🎯 Suites por tag y qué corre en cada push a `main`
-La suite tiene **410** tests. Conteos al 2026-12-30 (detalle en `docs/TEST_SUITES_STRATEGY.md`, §6):
+### 🎯 Suites por tag
 
 | Selección | Tests | `it.fails` |
 |---|---:|---:|
 | `@smoke` (`npm run test:smoke`) | 18 | 0 |
 | `@core`, incluye `@smoke` (`npm run test:core`) | 146 | 3 |
 | `@api-critical` (`npm run test:api-critical`) | 98 | 9 |
-| **Push a `main`** (98 de API + 138 de E2E) | **236** | 12 |
-| Nightly, todo (`npm run test:nightly`) | 410 | 36 |
+| `@studio-schema` (`npm run test:studio-schema`) | 57 | 14 |
+| Todo (`npm run test:nightly`) | 410 | 36 |
+
+`@studio-schema` necesita `DATASCEND_ALLOW_SCHEMA_CHANGES=true`; sin esa variable, esos tests se omiten.
 
 `npm run test:core` por sí solo **no** equivale a un push: en CI, la parte de API usa `@api-critical`. Para reproducir en local la misma selección:
 ```bash
 npm run test:api-critical
 npm run test:core -- --exclude "tests/APIs/**"
 ```
-
-* `studio.spec.ts` (9 tests) solo lleva `@studio-schema`: necesita `DATASCEND_ALLOW_SCHEMA_CHANGES=true`. En CI corre en `nightly`.
-* `data-integrity.api.spec.ts` (10 tests): 3 llevan `@api-critical` y corren en el push; los otros 7 (4 de ellos `it.fails`) crean entidades temporales, llevan `@studio-schema` y solo corren en `nightly`.
-* `studio-extended.spec.ts` (17 tests, 5 de ellos `it.fails`) solo lleva `@studio-schema`: no está en `@core` ni en el push. Corre en `nightly` y necesita la misma variable.
-* `entities-user-flows.spec.ts` (7 tests) solo lleva `@studio-schema`: crea una entidad, un rol y dos usuarios temporales, corre en `nightly` y necesita la misma variable.
-* `entities-relations.spec.ts` (17 tests, 5 de ellos `it.fails`) solo lleva `@studio-schema`: crea entidades temporales, corre en `nightly` y necesita la misma variable.
-* `reports-critical.spec.ts` (25 tests) no corre en el push: solo lleva `@reports-critical`. En CI corre en `nightly` y en el modo manual `reports-critical`.
-* `reports-extended.spec.ts` (9 tests, 1 de ellos `it.fails`) solo lleva `@reports`: no está en `@core` ni en el push. Corre en `nightly`.
 
 ### 🔍 Ejecutar un Módulo E2E Específico
 Si deseas validar únicamente una sección del sistema:
