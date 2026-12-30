@@ -5,7 +5,7 @@
 | **Fuente de casos** | `Exploratory/Inputs/Regression_Test_-_DatAscend_V_1_6_0_15-12-26-21-12-52.csv` (Test Run manual de QA Touch, 402 casos) |
 | **Suite** | `tests/` (Vitest + Vibium para E2E, `tests/APIs/` para API) |
 | **Hallazgos considerados** | SR-BUG-02/03/04/11 (exploratorio de self-relations en QA2), TR1264 (Failed en el run manual), TC1600 (estabilizado en `0e4a3ec`) |
-| **Fecha** | 2026-12-21. Última actualización: 2026-12-30 (bloque P1 de la Fase 10) |
+| **Fecha** | 2026-12-21. Última actualización: 2026-12-30 (bloques P1 y P3 de la Fase 10) |
 | **Estado** | Tags y scripts aplicados; Fases 5 a 9 cerradas; Fase 10 en curso. En las tablas, **Falta** indica un test que todavía no existe. Cobertura del Test Run por caso: `Exploratory/Reports/Cobertura_Regression_v1_6_0.md` |
 
 ---
@@ -15,7 +15,7 @@
 | Dato | Valor |
 |---|---|
 | CSV de regresión | 402 casos manuales: 353 `critical`, 42 `high`, 7 `medium`. La prioridad de QA Touch no sirve para seleccionar, así que esta estrategia usa su propio criterio (§2). |
-| Suite actual | 403 tests (138 de API y 265 de E2E) en 23 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
+| Suite actual | 410 tests (138 de API y 272 de E2E) en 24 archivos. Detalle en §6. Al escribir esta estrategia (2026-12-21) eran 103 y 142. |
 | Huecos críticos | Archivos, filtros guardados y la mayor parte de los nodos de Workflows. Reports, revisiones y Workflows ya tienen tests de API; las relaciones entre registros, de UI y API en nightly. |
 | Limitaciones | `reports.spec.ts` solo tiene fixture para `qaregression` y se omite en QA2 y QA3. `studio.spec.ts` solo corre con `DATASCEND_ALLOW_SCHEMA_CHANGES=true` en qaregression. Todo el E2E corre en serie porque usa una sola cuenta compartida. |
 
@@ -215,11 +215,11 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | SR-BUG-03 (UI) | Entities | — | El historial etiqueta ambos lados de una self-relation | **Excluido**: comportamiento general (§0) | — |
 | SR-BUG-04 | Entities | @core @relations | Quitar de la pestaña una relación a un registro borrado: hoy hace un GET que da 404 y nunca envía el PUT (`it.fails`) | **Falta** | 40 s |
 | TR1404 | Entities | @core | El drawer de revisiones muestra el detalle y el estado completo | **Falta** | 25 s |
-| TR1159 | Entities | @core @security | Cambiar el Owner (afecta a los permisos "Own") | **Falta** | 20 s |
+| TR1159 | Entities | @studio-schema (candidato a @core) | Cambiar el Owner y avisar al nuevo y al anterior (no comprueba los permisos "Own") | Existe en nightly: `entities-user-flows.spec` (Fase 10) | 45 s |
 | TR1326 | Entities | @core | Grupos de filtros AND/OR | **Falta** | 30 s |
 | TR1206 | Entities | @core | Filtrar por relaciones 1:1, M:1 y M:M | **Falta** | 30 s |
-| TR1414 | Entities | @core @security | Solo el creador puede editar o borrar un filtro guardado | **Falta** | 30 s |
-| TR1587/1590 | Entities | @core | Subir y descargar archivos e imágenes | **Falta** | 30 s |
+| TR1414/1415 | Entities | @studio-schema (candidato a @core) | Solo el creador puede editar o borrar un filtro guardado; otro usuario guarda una copia | Existe en nightly: `entities-user-flows.spec` (Fase 10) | 30 s |
+| TR1587/1590 | Entities | @studio-schema (candidato a @core) | Subir, ver y descargar archivos e imágenes | Existe en nightly: `entities-user-flows.spec` (Fase 10) | 40 s |
 | TR1594 | Entities | @core @security | Un link de imagen expirado no se abre | **Falta** | 15 s (API) |
 | TR1440 | Studio | @studio-schema | Crear una entidad interna | Existe: `studio.spec` (con gate) | 40 s |
 | TR1441/1197 | Studio | @studio-schema | Atributos de todos los tipos | Existe (con gate) | 30 s |
@@ -239,7 +239,7 @@ La latencia base (`Performance smoke · latencia…`) no lleva tag: queda solo e
 | TR1189 | Notifications | @core | Marcar como leída | Existe: `notifications.spec` | 15 s |
 | TR1190 | Notifications | @core | Borrar una notificación | Existe | 15 s |
 | TR1353 | Notifications | @core | El mensaje referencia el registro y el usuario que actuó (requiere User B) | Existe | 40 s |
-| **TR1264** | Notifications | @core | Una mención con @ notifica al usuario (`it.fails`, falló en el run manual) | **Falta** (usar User B) | 45 s |
+| TR1264 | Notifications | @studio-schema (candidato a @core) | Una mención con @ notifica al usuario. Falló en el run manual, pero no se reproduce | Existe en nightly: `entities-user-flows.spec` (Fase 10) | 15 s |
 | TR1096 | Profile | @core | Actualizar el perfil y el avatar | Existe: `profile.spec` | 30 s |
 | TR1167 | Profile | @core | Los toggles de notificaciones persisten | Existe | 30 s |
 | TR1581 | Settings | @core | Las preferencias persisten en el servidor | Existe: `settings.spec` | 30 s |
@@ -376,7 +376,7 @@ Bloques P0, P2 y P4. BUG-15, BUG-16 y TR1355 corren en nightly; el resto, en cad
 | TR0901 | Al crear no se puede iniciar otra alta de la entidad de origen | Existe |
 | TR1470 | Los hijos temporales se descartan al cancelar o salir; con un hijo inválido no queda nada | Existe (UI y API) y 1 `it.fails` (el caso pide guardado parcial y la OpenAPI documenta que se revierte todo; por confirmar con producto) |
 
-Pendiente de la fase: P3 (TR1159, TR1264, TR1414, TR1415, TR1587 y TR1590).
+**Flujos de usuario (P3, 2026-12-30):** `tests/entities/entities-user-flows.spec.ts`, 7 tests sin `it.fails`, solo con `@studio-schema`. Cubre TR1159 (dos tests), TR1264, TR1414, TR1415, TR1587 y TR1590 con una entidad, un rol y dos usuarios temporales. TR1264 no se reproduce: el menú de "@" solo aparece si el atributo de texto tiene `canReferenceUsers: true` y el usuario tiene "Get" sobre `user`.
 
 ---
 
@@ -401,6 +401,7 @@ Pendiente de la fase: P3 (TR1159, TR1264, TR1414, TR1415, TR1587 y TR1590).
 | `entities/entities.spec.ts` | Bloque completo | `@core`; además `@smoke` en TR0857 y `@security` en TR0872 |
 | `entities/entities-extended.spec.ts` | Bloque completo (Fase 6, 2026-12-22) | nightly |
 | `entities/entities-relations.spec.ts` | Bloque completo (con gate, Fase 10, 2026-12-30) | `@studio-schema` (nightly) |
+| `entities/entities-user-flows.spec.ts` | Bloque completo (con gate, Fase 10, 2026-12-30) | `@studio-schema` (nightly) |
 | `workflows/workflows-extended.spec.ts` | WF-API-01, 02 y 03 (2026-12-28) y TR1182, TR1348 y TR1518 (2026-12-29), en cada `it` | `@core`; además `@security` en TR1348 y TR1518 |
 | | El resto de los 2 bloques (Fase 7, 2026-12-22) | nightly |
 | `categories/categories.spec.ts` | Los 2 bloques | `@core`; además `@security` en TR1102 |
@@ -481,7 +482,7 @@ npm run test:core -- --exclude "tests/APIs/**"
 
 ### Conteo por tag (tests de Vitest existentes, 2026-12-30)
 
-**Total: 403 tests** en 23 archivos (138 de API y 265 de E2E), con 36 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
+**Total: 410 tests** en 24 archivos (138 de API y 272 de E2E), con 36 `it.fails`. Un test puede llevar varios tags, así que las filas no se suman.
 
 | Tag | Tests | API | E2E | `it.fails` |
 |---|---|---|---|---|
@@ -492,12 +493,12 @@ npm run test:core -- --exclude "tests/APIs/**"
 | `@reports` (solo nightly) | 9 | 0 | 9 | 1 |
 | `@relations` | 1 | 0 | 1 | 0 |
 | `@security` | 74 | 43 | 31 | 8 |
-| `@studio-schema` | 50 | 7 | 43 | 14 |
+| `@studio-schema` | 57 | 7 | 50 | 14 |
 | Sin tag (solo nightly) | 79 | 4 | 75 | 4 |
 
 **Cómo se contó:** con la recolección real de Vitest (`npx vitest list --staticParse=false`) para qaregression, que registra los tests sin ejecutarlos. Por defecto, `vitest list` analiza el código sin ejecutarlo y cuenta cada `it.each` como un solo test, por lo que da menos. El total incluye los omitidos (`skip`, `todo` y bloques con `skipIf`): al ejecutarse, cada bloque corre solo si se cumple su gate, es decir, el fixture del ambiente, `DATASCEND_ALLOW_SCHEMA_CHANGES` o las credenciales de User B.
 
-**Advertencia sobre `@core`:** sus 138 tests de E2E son ~52 % del E2E actual (265). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
+**Advertencia sobre `@core`:** sus 138 tests de E2E son ~51 % del E2E actual (272). Esto pasa porque las secuencias con estado se etiquetaron completas. Para acercarse al objetivo de ≤ 20 min, en el paso 2 se puede:
 - Partir `@core` en 2 jobs, con cuentas separadas (prerrequisito 2).
 - Bajar a nightly los bloques de menor riesgo dentro de `@core`: TC1528 (filtro), el listado y las validaciones de Categories, y TC1186.
 
