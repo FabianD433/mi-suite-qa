@@ -54,14 +54,14 @@ DATASCEND_PASSWORD=tu_contraseña
 
 ## 📊 Current Automation Coverage
 
-**410 tests** (138 de API y 272 de E2E) en 24 archivos, de los cuales **36 son `it.fails`** (defectos conocidos o pendientes de confirmar), al 2026-12-30. Mapeo detallado por TR: [`docs/TEST_SUITES_STRATEGY.md`](docs/TEST_SUITES_STRATEGY.md).
+**420 tests** (148 de API y 272 de E2E) en 25 archivos, de los cuales **37 son `it.fails`** (defectos conocidos o pendientes de confirmar), al 2026-12-30. Mapeo detallado por TR: [`docs/TEST_SUITES_STRATEGY.md`](docs/TEST_SUITES_STRATEGY.md).
 
 ### Suite Overview
 
 | Suite | Trigger | Schema Changes | What's Included |
 |---|---|---|---|
 | **Light** (`@core` + `@api-critical`) | Cada push a `main` (salvo si solo cambian `.md`) o manual (`core`) | No | **236 tests**, 12 `it.fails`: 98 de API (`@api-critical`) y 138 de E2E (`@core`, incluye `@smoke`) |
-| **Nightly** (`@studio-schema` + suite completa) | Diario a las 02:00 (Costa Rica) o manual (`nightly`) | Sí: crea y borra entidades temporales, solo en qaregression | **410 tests**, 36 `it.fails`: todo lo de Light, 57 de `@studio-schema` y el resto de la regresión (Reports ampliado, casos sin tag) |
+| **Nightly** (`@studio-schema` + suite completa) | Diario a las 02:00 (Costa Rica) o manual (`nightly`) | Sí: crea y borra entidades temporales, solo en qaregression | **420 tests**, 37 `it.fails`: todo lo de Light, 60 de `@studio-schema` y el resto de la regresión (Reports ampliado, casos sin tag) |
 
 Un `it.fails` pasa mientras el defecto exista y falla cuando se corrige. El total incluye 7 tests que se omiten si falta su requisito (p. ej. las credenciales de User B) o que están como `todo`.
 
@@ -86,7 +86,9 @@ Un `it.fails` pasa mientras el defecto exista y falla cuando se corrige. El tota
   * Crear, ejecutar, editar y borrar reportes con variables y los 6 tipos de sección: `reports.spec.ts`
   * Motor por API (joins, operadores, agregaciones, permisos y CSV): `reports-critical.spec.ts` 🌙 (también manual, `reports-critical`)
   * Duplicado, orden, fechas dinámicas y Home Report: `reports-extended.spec.ts` 🌙
-* **Workflows:** ciclo de vida, disparadores, "Run As User", Role Manager y editor. `workflows-extended.spec.ts` ◐ (**BUG-17**)
+* **Workflows**
+  * Ciclo de vida, disparadores, "Run As User", Role Manager y editor: `workflows-extended.spec.ts` ◐ (**BUG-17**)
+  * Nodos por API (Map, Relationship Manager, Advanced Filter y Schedule Trigger), permisos y borrado de entidades vinculadas: `workflows.api.spec.ts` 🌙 (**BUG-19**)
 * **API: contratos, seguridad e integridad**
   * Autenticación, validación y CRUD de endpoints críticos: `critical-endpoints.api.spec.ts`
   * Contratos y aislamiento entre dominios: `tenant-isolation-contracts.api.spec.ts`
@@ -101,6 +103,7 @@ Un `it.fails` pasa mientras el defecto exista y falla cuando se corrige. El tota
 | BUG-16 | `active: false` en un rol desactiva el permiso en todos | 2 | Nightly |
 | BUG-17 | El nodo Role Manager expone SQL en el error | 1 | Light y Nightly |
 | BUG-18 | La clave o la lectura de una relación no coincide con el vínculo guardado | 3 | Nightly |
+| BUG-19 | Extract Property de tipo array u object falla sin valor por defecto | 1 | Nightly |
 
 ---
 
@@ -128,8 +131,8 @@ npx vitest run --exclude "tests/APIs/**" --no-file-parallelism
 | `@smoke` (`npm run test:smoke`) | 18 | 0 |
 | `@core`, incluye `@smoke` (`npm run test:core`) | 146 | 3 |
 | `@api-critical` (`npm run test:api-critical`) | 98 | 9 |
-| `@studio-schema` (`npm run test:studio-schema`) | 57 | 14 |
-| Todo (`npm run test:nightly`) | 410 | 36 |
+| `@studio-schema` (`npm run test:studio-schema`) | 60 | 14 |
+| Todo (`npm run test:nightly`) | 420 | 37 |
 
 `@studio-schema` necesita `DATASCEND_ALLOW_SCHEMA_CHANGES=true`; sin esa variable, esos tests se omiten.
 

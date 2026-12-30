@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay diez hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos), BUG-17 (el nodo Role Manager expone SQL) y BUG-18 (la clave guardada de una relación no coincide con el vínculo). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
+Además hay once hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos), BUG-17 (el nodo Role Manager expone SQL), BUG-18 (la clave guardada de una relación no coincide con el vínculo) y BUG-19 (Extract Property de tipo array u object falla sin valor por defecto). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -517,6 +517,17 @@ Detectado en QA Regression el 2026-12-30 al automatizar TR0877 y TR0891. El vín
 - **Impacto:** la pestaña de la UI muestra los hijos, porque filtra por `rel_a`. Un cliente que lea el padre por API los da por inexistentes. No se ha probado en Reports ni en Workflows.
 - **Posible relación:** STX-07b (`studio-extended.spec.ts`), donde la clave también conserva el id anterior al cambiar una relación de M:1 a 1:1.
 - **En la suite:** TR0891b (18a) y TR0877b (18b) en `tests/entities/entities-relations.spec.ts`, y STX-09b (18b) en `tests/studio/studio-extended.spec.ts` (`it.fails`, en nightly).
+
+### BUG-19 — El nodo Extract Property falla con tipo array u object si no tiene valor por defecto (Media)
+
+Detectado en QA Regression el 2026-12-30 al automatizar TR1277.
+
+- **Síntoma:** con `defaultValueType: "array"` u `"object"` y sin `defaultValue` (o vacío), el nodo falla aunque la propiedad exista en la entrada. La ejecución queda en `FAILED` con `JSON Parse error: Unexpected identifier "undefined"` y el webhook responde `500 internal_server_error`.
+- **Esperado:** `defaultValue` es opcional en `GET /workflow/nodes` y el workflow se guarda sin él (`201`). Si la propiedad existe, el nodo debe devolver su valor.
+- **No ocurre** con `string`, `number`, `boolean` ni `date`.
+- **Reproducción:** webhook → Extract Property `{"field":"items","defaultValueType":"array"}` → End Node, y llamar al webhook con `{"items":[1,2,3]}`.
+- **Alternativa mientras tanto:** poner `[]` como valor por defecto (comprobado con array).
+- **En la suite:** TR1277b en `tests/APIs/workflows.api.spec.ts` (`it.fails`, en nightly).
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 
