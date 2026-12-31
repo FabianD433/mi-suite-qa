@@ -26,11 +26,28 @@ export async function markElement(page: Page, expression: string, description: s
 export const buttonByText = (scope: string, text: string) =>
   `[...document.querySelectorAll('${scope} button')].find(b => b.innerText.trim() === ${JSON.stringify(text)} && b.getClientRects().length > 0)`;
 
-/** Pulsa (clic real) el elemento que devuelve `expression`. */
+/**
+ * Pulsa (clic real) el elemento que devuelve `expression`. Algunos formularios (p. ej. Attributes de Studio) recrean sus
+ * botones en cada render: si eso ocurre entre la marca y el clic, el elemento sigue en pantalla pero sin la marca. Se
+ * vuelve a marcar y se reintenta, hasta 30 s en total. Solo se reintentan errores previos al envío del clic ("element not
+ * found" y "… check failed" de Vibium), así que nunca se pulsa dos veces.
+ */
 export async function clickElement(page: Page, expression: string, description: string): Promise<void> {
-  const sel = await markElement(page, expression, description);
-  await waitUntilClickable(page, sel);
-  await page.find(sel).click();
+  const end = Date.now() + 30_000;
+  for (;;) {
+    const sel = await markElement(page, expression, description);
+    try {
+      await waitUntilClickable(page, sel);
+      await page.find(sel, { timeout: 5_000 }).click({ timeout: 5_000 });
+      return;
+    } catch (e) {
+      const message = (e as Error).message;
+      const notSent =
+        /element not found|check failed/.test(message) ||
+        (message.startsWith('Timeout esperando') && (await page.evaluate<boolean>(`!document.querySelector('${sel}')`)));
+      if (!notSent || Date.now() > end) throw e;
+    }
+  }
 }
 
 /** Pulsa el botón visible con ese texto dentro de `scope`. */

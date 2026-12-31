@@ -183,6 +183,11 @@ async function openPanelWithNewField(name: string, label: string): Promise<Studi
 
 /** Avisos de validación visibles en el panel. */
 const panelErrors = () => evalJson<string[]>(page, `[...document.querySelectorAll('${PANEL} .invalid-feedback')].map(e => e.innerText.trim()).filter(Boolean)`);
+/** Exige exactamente esos avisos. Save se deshabilita un render antes (~30 ms) de que se pinten: se espera a que lleguen. */
+async function expectPanelErrors(expected: string[], message: string): Promise<void> {
+  for (const end = Date.now() + 5_000; Date.now() < end && JSON.stringify(await panelErrors()) !== JSON.stringify(expected); ) await page.wait(100);
+  expect(await panelErrors(), message).toEqual(expected);
+}
 const writes = async () => (await trackedRequests(page)).filter((r) => r.method !== 'GET');
 
 /** Save del panel: espera el PUT y el toast, y devuelve su cuerpo. Exige que sea la única escritura. */
@@ -346,7 +351,7 @@ describe.skipIf(!ENABLED)('Studio ampliado · atributos, layouts y relaciones @s
     for (const name of ['title', 'id']) {
       await openPanelWithNewField(name, 'Duplicado');
       await waitUntil(page, `document.querySelector('${ENTITY_PANEL_SEL.save}')?.disabled`, 5_000);
-      expect(await panelErrors(), `aviso con "${name}"`).toEqual(['This field name already exists in the entity, please choose another one']);
+      await expectPanelErrors(['This field name already exists in the entity, please choose another one'], `aviso con "${name}"`);
       const r = await putEntity(aId, { fields: [{ operation: 'add', data: field(name, 'Duplicado') }] });
       expect([r.status, r.json.message], `API con "${name}"`).toEqual([400, 'status_messages.field_already_exists_in_the_entity']);
     }
@@ -358,7 +363,7 @@ describe.skipIf(!ENABLED)('Studio ampliado · atributos, layouts y relaciones @s
     const disabled = `document.querySelector('${ENTITY_PANEL_SEL.save}')?.disabled`;
     await waitUntil(page, disabled, 1_500).catch(() => panel.save().catch(() => undefined));
     await waitUntil(page, disabled, 5_000);
-    expect(await panelErrors(), 'aviso sin nombre').toEqual(['Required']);
+    await expectPanelErrors(['Required'], 'aviso sin nombre');
     expect(await writes(), 'no se envía nada').toEqual([]);
     const r = await putEntity(aId, { fields: [{ operation: 'add', data: field('', 'Sin nombre') }] });
     expect([r.status, r.json.message], 'API sin nombre').toEqual([400, 'status_messages.name_attribute_is_required']);
