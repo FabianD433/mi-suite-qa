@@ -4,6 +4,7 @@
  * Casos del Test Run "Regression Test - DatAscend V 1.6.0":
  *  - 11A: TR1274, TR1277, TR1281, TR1282, TR1302, TR1304, TR1347, TR1372 y TR1373.
  *  - 11B: TR1374, TR1460, TR1467, TR1485, TR1486, TR1515, TR1516, TR1517 y TR1542.
+ *  - Brechas de prioridad alta del Gap Analysis: TR1290.
  * Solo nightly: no llevan `@core` ni `@api-critical`. TR1274, TR1281, TR1282 y TR1542 crean entidades temporales y llevan
  * `@studio-schema` (necesitan `DATASCEND_ALLOW_SCHEMA_CHANGES=true`). El ciclo de vida, "Run As User" y Role Manager con ids
  * inexistentes están en tests/workflows/workflows-extended.spec.ts.
@@ -15,6 +16,8 @@
  *  - TR1485: el buscador del selector. Aquí se comprueba el catálogo que lo llena.
  *  - TR1542: que el formulario aplique las acciones (rellenar, bloquear, ocultar, impedir el guardado). Aquí se comprueban las
  *    acciones que devuelve `POST /workflow/field-change`, la petición del formulario. Esas ejecuciones no dejan historial.
+ *  - TR1290: el panel de Test (rondas, buscador, foco del nodo, ramas resaltadas, Data Inspector). Aquí se comprueba
+ *    `POST /workflow/test`, la petición de "Run": el registro de ejecución y que no deje cambios ni historial.
  *
  * SEGURIDAD DE DATOS: los workflows se disparan por un webhook propio (solo rol Administrator), por una hora única o por
  * cambios en un registro o usuario temporal, filtrados por su título o email exacto. Role Manager solo toca roles y usuarios
@@ -248,17 +251,17 @@ async function createUser(label: string): Promise<{ id: string; email: string; p
 }
 
 /** Usuario temporal con un rol que solo tiene los permisos indicados (`{ objeto: acciones }`). */
-async function createLimitedUser(grants: Record<string, string[]>): Promise<{ id: string; token: string }> {
-  const roleId = await createRole('limited');
+async function createLimitedUser(grants: Record<string, string[]>, label = 'limited'): Promise<{ id: string; roleId: string; token: string }> {
+  const roleId = await createRole(label);
   const idsOf = async (path: string) => new Map(((await ok(path, call('GET', path))).data as { id: string; item: string }[]).map((x) => [x.item, x.id]));
   const [actions, objects] = [await idsOf('/roles/actions'), await idsOf('/roles/objects')];
   const permissions = Object.entries(grants).flatMap(([object, names]) => names.map((a) => ({ actionId: actions.get(a), objectId: objects.get(object), active: true, allowed: true })));
   expect(permissions.every((p) => p.actionId && p.objectId), 'acciones y objetos de los permisos').toBe(true);
   await ok('permisos del rol', call('POST', `/data-studio/${roleId}/permission`, { permissions }));
 
-  const { id, email, password } = await createUser('limited');
+  const { id, email, password } = await createUser(label);
   await ok('asignar rol', call('PUT', `/roles/${roleId}/users/${id}`, {}));
-  return { id, token: await loginWithRetry(email, password) };
+  return { id, roleId, token: await loginWithRetry(email, password) };
 }
 
 /**
@@ -332,6 +335,108 @@ describe.skipIf(activeTargetEnv() !== 'qaregression')('Workflows por API', () =>
   afterAll(async () => {
     if (token) await cleanup();
   }, 300_000);
+
+  // ── Modo de prueba ─────────────────────────────────────────────────────────────
+
+  describe('TR1290 – ejecución de prueba (Test)', () => {
+    /** Ejecuciones reales del webhook que recibe la llamada de "Web Request", antes y después de la prueba. */
+    let calls: { control: number; after: number } | undefined;
+    /** Recibe la notificación y es el único que puede llamar al webhook propio. */
+    let user: Awaited<ReturnType<typeof createLimitedUser>>;
+
+    beforeAll(async () => {
+      user = await createLimitedUser({ notification: ['Get Own'] }, 'receiver');
+    }, 60_000);
+
+    // Sin esperar a `cleanup`: la licencia del ambiente limita los usuarios y los casos siguientes crean los suyos.
+    afterAll(async () => {
+      if (!user) return;
+      const r = await deleteOrInactivateUser(user.id, { token });
+      expect(r.outcome, `usuario ${user.id}: ${r.detail}`).not.toBe('failed');
+      temp.users = temp.users.filter((u) => u.id !== user.id);
+    }, 60_000);
+
+    const testRun = async (nodes: WorkflowNode[], links: ReturnType<typeof edges>, data: Data): Promise<Execution> =>
+      (await ok('ejecutar en modo de prueba', call('POST', '/workflow/test', { workflow: { type: 'Basic', nodes, edges: links }, triggerData: { nodeId: '1', ...data } }))).data;
+    const latestRuns = async (): Promise<string[]> => (await ok('historial', call('GET', '/workflow/history?limit=50&page=1'))).data.map((r: Execution) => r.id);
+
+    it('TR1290 – simula editar, crear, borrar y notificar sin guardar nada ni dejar historial; el mismo workflow activo sí lo hace', async () => {
+      const slug = `${RUN}_test`;
+      const [updated, deleted, created] = [`${slug}_upd`, `${slug}_del`, `${slug}_new`];
+      const updateId = await addRecord(SPRINT.id, { [SPRINT.textField]: updated, [SPRINT.statusField]: 'Backlog' });
+      const deleteId = await addRecord(SPRINT.id, { [SPRINT.textField]: deleted, [SPRINT.statusField]: 'Backlog' });
+
+      const nodes = [
+        webhook(slug),
+        constant('2', 'string', updateId), constant('3', 'string', 'Done'), node('4', 'ValueToObject', { field: SPRINT.statusField }), node('5', 'UpdateRecord', { entity: SPRINT.id }),
+        constant('6', 'object', JSON.stringify({ [SPRINT.textField]: created, [SPRINT.statusField]: 'Backlog' })), constant('7', 'string', domain), node('8', 'CreateRecord', { entity: SPRINT.id }),
+        constant('10', 'string', deleteId), node('11', 'DeleteRecord', { entity: SPRINT.id }),
+        constant('12', 'string', user.id), constant('13', 'string', slug), node('14', 'SendNotification'),
+        END,
+      ];
+      const links = edges(
+        ['2.value', '5.recordId'], ['3.value', '4.value'], ['4.record', '5.record'],
+        ['6.value', '8.record'], ['7.value', '8.domain'],
+        ['10.value', '11.recordId'],
+        ['12.value', '14.userId'], ['13.value', '14.body'],
+        ['1.data', '9.end'],
+      );
+      /** Lo que habría cambiado una ejecución real. */
+      const state = async () => {
+        const rows = await tableRows(SPRINT.id, [rule('AND', SPRINT.textField, 'lk', slug)]);
+        for (const r of rows) if (!temp.records.some((t) => t.id === r.id)) temp.records.push({ entity: SPRINT.id, id: r.id });
+        const notifications: Data[] = (await ok('notificaciones', call('GET', '/notifications?limit=50&page=1', undefined, user.token))).data;
+        return {
+          records: rows.map((r) => `${r.data[SPRINT.textField]}: ${r.data[SPRINT.statusField]}`).sort(),
+          notifications: notifications.filter((n) => n.body === slug).length,
+        };
+      };
+      const untouched = { records: [`${deleted}: Backlog`, `${updated}: Backlog`], notifications: 0 };
+      expect(await state(), 'estado inicial').toEqual(untouched);
+
+      const before = await latestRuns();
+      const run = await testRun(nodes, links, { marca: slug });
+      expect(run).toMatchObject({ status: 'SUCCESS', output: [{ marca: slug }] });
+      expect(run.executionLog.filter((n) => n.error), 'ningún nodo con error').toEqual([]);
+      for (const type of ['UpdateRecord', 'CreateRecord', 'DeleteRecord', 'SendNotification']) expect(logOf(run, type), `${type} se ejecuta una vez`).toHaveLength(1);
+      expect(logOf(run, 'UpdateRecord')[0].outputs, 'devuelve el resultado simulado').toMatchObject({ record: { id: updateId, [SPRINT.statusField]: 'Done' } });
+      await new Promise((r) => setTimeout(r, 3_000)); // margen para una escritura tardía
+      expect(await state(), 'la prueba no persiste nada').toEqual(untouched);
+      // Otros workflows del ambiente pueden ejecutarse entretanto: se mira que ninguna ejecución nueva sea la de prueba.
+      for (const id of (await latestRuns()).filter((x) => !before.includes(x))) expect(JSON.stringify((await execution(id)).triggerData), 'la prueba no queda en el historial').not.toContain(slug);
+      expect(await named(slug), 'ni se guarda el workflow').toEqual([]);
+
+      // Control: la misma definición, guardada y activa, sí aplica todos los cambios.
+      await create(definition(slug, nodes, links));
+      await fire(slug, { marca: slug });
+      expect(await state(), 'ejecución real').toEqual({ records: [`${created}: Backlog`, `${updated}: Done`], notifications: 1 });
+    }, 180_000);
+
+    it('TR1290 – control: "Web Request" llama a un webhook propio y la prueba termina bien', async () => {
+      const slug = `${RUN}_echo`;
+      const target = await create(definition(slug, [node('1', 'WebHook', { method: 'POST', webhook: slug, roles: [user.roleId] }), END], edges(['1.data', '9.end'])));
+      const count = async () => ((await ok('historial', call('GET', `/workflow/${target.id}/history?limit=20&page=1`))).data as Execution[]).length;
+
+      await ok('llamada directa', call('POST', `/workflow/webhook/${slug}`, { directa: true }, user.token));
+      await lastExecution(target.id, 1);
+      const control = await count();
+      // El token es el del usuario temporal: la definición de prueba no se guarda y el usuario se borra al terminar.
+      const headers = [{ key: 'Authorization', value: `Bearer ${user.token}` }, { key: 'Content-Type', value: 'application/json' }];
+      const run = await testRun([webhook(`${slug}_test`), node('2', 'WebRequest', { url: `${BASE_URL}/api/v1/workflow/webhook/${slug}`, method: 'POST', headers }), END], edges(['1.data', '2.body'], ['1.data', '9.end']), { prueba: true });
+      expect(run.status).toBe('SUCCESS');
+      expect(logOf(run, 'WebRequest'), 'el nodo se ejecuta').toHaveLength(1);
+      await new Promise((r) => setTimeout(r, 3_000));
+      calls = { control, after: await count() };
+      expect(calls.control, 'la llamada directa queda en el historial').toBe(1);
+    }, 120_000);
+
+    // BUG-20 (tests/APIs/BACKEND_BUGS_REPORT.md; 2026-12-31): la prueba revierte la base de datos, pero "Web Request" hace la llamada
+    // HTTP de verdad. TR1290 pide respuestas simuladas, sin acciones reales. Cuando se corrija: cambiar `it.fails` por `it`.
+    it.fails('TR1290b – en modo de prueba "Web Request" no llama al servicio externo (BUG-20: hoy sí lo llama)', () => {
+      if (!calls) return; // un fallo de preparación no debe contar como "expected fail"
+      expect(calls.after).toBe(calls.control);
+    });
+  });
 
   // ── Map ────────────────────────────────────────────────────────────────────────
 

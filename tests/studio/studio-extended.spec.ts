@@ -458,9 +458,8 @@ describe.skipIf(!ENABLED)('Studio ampliado · atributos, layouts y relaciones @s
   }, 180_000);
 
   // Va antes que los layouts: guarda desde el formulario por defecto, que incluye la relación.
-  // TODO: hallazgo sin cubrir (qaregression, 2026-12-28): con la relación ya en 1:1, la API permitió que dos registros de A
-  // apuntaran al mismo registro de B (dos PATCH de `qa_rel_id`, los dos con 200). Confirmar con desarrollo si debe
-  // rechazarlo y, si es así, añadir un caso.
+  // Unicidad 1:1 (TR1201): cubierta en tests/APIs/studio-integrity.api.spec.ts. Los dos PATCH responden 200, pero el segundo mueve
+  // el vínculo; que `qa_rel_id` siga en el primero es BUG-18a.
   it('STX-07 (TR1199, TR1200) – cambiar una relación M:1 a 1:1 limpia los vínculos y los registros se pueden volver a guardar', async () => {
     const relationName = `${aId}.${REL.key}_${bId}.id`;
     const added = await putEntity(aId, {

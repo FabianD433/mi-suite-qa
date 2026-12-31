@@ -22,7 +22,7 @@
 | **8** | Aislamiento entre dominios: gestión de usuarios de otro dominio y respuestas engañosas en registros ajenos (OWASP API1, solo QA Regression) | **Alta** (10a) / Media (10b, 10c) | 4 (solo en QA Regression) |
 | | **Total** | | **19 en QA2 · 23 en QA Regression** |
 
-Además hay once hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos), BUG-17 (el nodo Role Manager expone SQL), BUG-18 (la clave guardada de una relación no coincide con el vínculo) y BUG-19 (Extract Property de tipo array u object falla sin valor por defecto). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
+Además hay doce hallazgos fuera de los 4 grupos, que afectan la estabilidad de cualquier cliente (ver [Hallazgos adicionales](#hallazgos-adicionales)): BUG-05 (tokens de login inutilizables de forma intermitente), BUG-06 (500 en `/users/me` bajo concurrencia), BUG-11 (500 en `POST /users/login` con logins del mismo usuario en el mismo segundo, con el SQL en el body) y BUG-12 (`POST /entities/` termina en 524 y deja entidades huérfanas sin tabla física que `DELETE /entities/` no puede borrar ; las 3 entidades huérfanas ya no existen desde el 2026-12-17, y el `500` del listado `GET /entities/` sigue, ligado a la paginación `limit`/`page` y no a las huérfanas) y BUG-13 (`DELETE /users-data/{id}?force=true` termina en 524 sin borrar al usuario; **5 usuarios inactivados pendientes de borrado en backend**; no se reproduce desde el 2026-12-17) y BUG-14 (`POST /workflow` responde 500 con un `type` fuera del enum o un `id` que no es UUID), BUG-15 (`PUT /entities/{id}` sobrescribe otra entidad), BUG-16 (`active: false` en un rol desactiva el permiso en todos), BUG-17 (el nodo Role Manager expone SQL), BUG-18 (la clave guardada de una relación no coincide con el vínculo), BUG-19 (Extract Property de tipo array u object falla sin valor por defecto) y BUG-20 (la ejecución de prueba de un workflow hace llamadas externas reales). El 2026-12-17 se aisló el agotamiento del pool de Knex que bloqueó QA Regression (ver [Agotamiento del pool de Knex](#agotamiento-del-pool-de-knex-en-qa-regression--aislamiento-del-2026-12-17)): con el pool limpio no se reprodujo. El estado de las correcciones verificadas ese día está en el [Cierre del 2026-12-17](#cierre-del-2026-12-17--corridas-con-monitor-correcciones-verificadas-y-conclusión).
 
 ### Reproducción
 
@@ -528,6 +528,31 @@ Detectado en QA Regression el 2026-12-30 al automatizar TR1277.
 - **Reproducción:** webhook → Extract Property `{"field":"items","defaultValueType":"array"}` → End Node, y llamar al webhook con `{"items":[1,2,3]}`.
 - **Alternativa mientras tanto:** poner `[]` como valor por defecto (comprobado con array).
 - **En la suite:** TR1277b en `tests/APIs/workflows.api.spec.ts` (`it.fails`, en nightly).
+
+### BUG-20 — La ejecución de prueba de un workflow hace de verdad las llamadas del nodo Web Request (Alta, por confirmar)
+
+Detectado en QA Regression el 2026-12-31 al automatizar TR1290.
+
+- **Síntoma:** `POST /workflow/test` (botón "Run" del panel de Test) revierte los cambios en la base de datos, pero el nodo Web Request envía la petición HTTP. El servicio de destino la recibe y la procesa.
+- **Esperado (TR1290):** "Nodes return mock/simulated responses without persisting real database changes or executing real actions".
+- **Reproducción:**
+  1. Crear y activar un workflow `<slug>`: webhook `POST` → End Node.
+  2. Enviar la prueba de otro workflow, sin guardarlo:
+
+```
+POST /api/v1/workflow/test
+{ "workflow": { "type": "Basic",
+    "nodes": [ WebHook "1", WebRequest "2" { "method": "POST", "url": "<BASE_URL>/api/v1/workflow/webhook/<slug>", "headers": [Authorization, Content-Type] }, EndNode "9" ],
+    "edges": [ "1.data → 2.body", "1.data → 9.end" ] },
+  "triggerData": { "nodeId": "1", "prueba": true } }
+```
+
+  3. Respuesta: `200 workflow_tested_successfully`, `status: "SUCCESS"`, y el nodo Web Request devuelve la respuesta real del webhook (`status_messages.success`).
+  4. `GET /workflow/{id}/history` del workflow de destino suma una ejecución real. Esperado: ninguna.
+- **No ocurre** con Update Record, Create Record, Delete Record ni Send Notification: no dejan cambios, notificación en la app ni historial.
+- **Impacto:** probar un workflow puede crear pedidos, cobros o mensajes en un sistema externo.
+- **Por confirmar con desarrollo:** la documentación de la API solo promete revertir la base de datos ("using a database transaction that is rolled back"), así que podría ser intencional. No se han probado otros nodos con efectos externos (Send Email, WhatsApp, Push Notification, Upload File, AI Agent), para no enviar nada real.
+- **En la suite:** TR1290b en `tests/APIs/workflows.api.spec.ts` (`it.fails`, en nightly).
 
 ### Agotamiento del pool de Knex en QA Regression — aislamiento del 2026-12-17
 
